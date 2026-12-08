@@ -4,7 +4,29 @@ from __future__ import annotations
 
 import torch
 
-from brain_hydra import BrainHydraClassifier, BrainHydraMAE, BrainTransformerClassifier, HydraMixer
+from brain_hydra import (
+    BrainFullRunClassifier,
+    BrainHydraClassifier,
+    BrainHydraMAE,
+    BrainTransformerClassifier,
+    HydraMixer,
+)
+from brain_hydra.hydra import _chunked_strictly_lower_ss_mixer, _dense_strictly_lower_ss_mixer
+
+
+def test_chunked_equals_dense() -> None:
+    torch.manual_seed(7)
+    for T in (64, 106, 200):
+        u = torch.randn(4, T, 32)
+        B = torch.randn(4, T, 16)
+        C = torch.randn(4, T, 16)
+        dt = torch.rand(4, T) * 0.1 + 0.01
+        log_a = -dt * torch.rand(4, 1) * 4.0
+        y_dense = _dense_strictly_lower_ss_mixer(u, B, C, dt, log_a)
+        y_chunk = _chunked_strictly_lower_ss_mixer(u, B, C, dt, log_a, chunk_size=64)
+        assert torch.allclose(y_chunk, y_dense, atol=1e-4, rtol=1e-3), (
+            f"Chunked vs dense mismatch at T={T}: max_diff={(y_chunk - y_dense).abs().max().item()}"
+        )
 
 
 def test_hydra_bidirectionality() -> None:
@@ -70,8 +92,36 @@ def test_mae_and_weight_transfer() -> None:
     )
 
 
+def test_fullrun_classifier() -> None:
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    for backbone in ("hydra", "transformer"):
+        torch.manual_seed(0)
+        model = BrainFullRunClassifier(
+            backbone=backbone, d_pod=32, d_model=64, n_layers=2, headdim=16, dropout=0.1
+        ).to(device)
+        x = torch.randn(2, 256, 35, 3, 6, device=device)
+        vm = (torch.rand(2, 35, 3, device=device) > 0.2).float()
+        blocks = [
+            [(10, 80, 1.0), (120, 190, 0.0)],
+            [(15, 85, 0.0), (130, 200, 1.0)],
+        ]
+        with torch.amp.autocast(device.type, dtype=torch.bfloat16, enabled=(device.type == "cuda")):
+            b_logits, b_labels, f_logits = model.forward_run(x, vm, blocks)
+            loss = b_logits.pow(2).mean() + f_logits.pow(2).mean() * 0.1
+        assert b_logits.shape == (4,)
+        assert b_labels.shape == (4,)
+        assert f_logits.shape == (2, 256, 3)
+        assert torch.isfinite(b_logits).all()
+        assert torch.isfinite(f_logits).all()
+        loss.backward()
+        for name, p in model.named_parameters():
+            if p.requires_grad:
+                assert p.grad is not None and torch.isfinite(p.grad).all(), f"Bad grad in {name}"
+
+
 if __name__ == "__main__":
     test_hydra_bidirectionality()
     test_backbones_and_bf16()
     test_mae_and_weight_transfer()
-    print("All Brain-Hydra, Transformer, and MAE SSL unit tests (including bfloat16) passed.")
+    test_fullrun_classifier()
+    print("All Brain-Hydra, Transformer, FullRun, and MAE SSL unit tests (including bfloat16) passed.")

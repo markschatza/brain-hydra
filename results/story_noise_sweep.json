@@ -1,0 +1,141 @@
+{
+  "best_key": "hydra_med",
+  "best_cfg": {
+    "d_pod": 40,
+    "d_model": 96,
+    "n_layers": 3,
+    "headdim": 32,
+    "dropout": 0.28
+  },
+  "experiments": {
+    "hydra_small": {
+      "name": "hydra_small",
+      "cfg": {
+        "d_pod": 32,
+        "d_model": 64,
+        "n_layers": 3,
+        "headdim": 16,
+        "dropout": 0.3
+      },
+      "n_params": 282202,
+      "fold_auc_mean": 0.6878289792768959,
+      "fold_auc_std": 0.029307310903182594,
+      "fold_acc_mean": 0.6271111111111111,
+      "fold_acc_std": 0.03396148871956855,
+      "oof_auc_calibrated": 0.6831398375676802,
+      "oof_acc_calibrated": 0.6265306122448979,
+      "best_epochs": [
+        51,
+        50,
+        38,
+        38,
+        47
+      ],
+      "elapsed_seconds": 241.7719749729731
+    },
+    "hydra_med": {
+      "name": "hydra_med",
+      "cfg": {
+        "d_pod": 40,
+        "d_model": 96,
+        "n_layers": 3,
+        "headdim": 32,
+        "dropout": 0.28
+      },
+      "n_params": 493444,
+      "fold_auc_mean": 0.7110879078483245,
+      "fold_auc_std": 0.024742623435083027,
+      "fold_acc_mean": 0.6578518518518518,
+      "fold_acc_std": 0.024719440820094668,
+      "oof_auc_calibrated": 0.7101375171059677,
+      "oof_acc_calibrated": 0.6578231292517007,
+      "best_epochs": [
+        32,
+        48,
+        24,
+        21,
+        42
+      ],
+      "elapsed_seconds": 299.6629314409802
+    },
+    "hydra_base": {
+      "name": "hydra_base",
+      "cfg": {
+        "d_pod": 48,
+        "d_model": 128,
+        "n_layers": 4,
+        "headdim": 32,
+        "dropout": 0.25
+      },
+      "n_params": 1132562,
+      "fold_auc_mean": 0.7101035604056436,
+      "fold_auc_std": 0.04012318193195017,
+      "fold_acc_mean": 0.6594814814814814,
+      "fold_acc_std": 0.02978256825295816,
+      "oof_auc_calibrated": 0.7085803162372821,
+      "oof_acc_calibrated": 0.6585034013605442,
+      "best_epochs": [
+        40,
+        35,
+        36,
+        21,
+        38
+      ],
+      "elapsed_seconds": 374.4106859960011
+    },
+    "best_plus_augs": {
+      "name": "hydra_med+augs",
+      "cfg": {
+        "d_pod": 40,
+        "d_model": 96,
+        "n_layers": 3,
+        "headdim": 32,
+        "dropout": 0.28,
+        "pod_drop": 0.25,
+        "amp_jitter": true,
+        "mixup_prob": 0.5
+      },
+      "n_params": 493444,
+      "fold_auc_mean": 0.6838601741622575,
+      "fold_auc_std": 0.051723342361640244,
+      "fold_acc_mean": 0.6311851851851852,
+      "fold_acc_std": 0.04420702015518996,
+      "oof_auc_calibrated": 0.6847528187659904,
+      "oof_acc_calibrated": 0.6306122448979592,
+      "best_epochs": [
+        60,
+        27,
+        16,
+        27,
+        51
+      ],
+      "elapsed_seconds": 299.7011499829823
+    },
+    "best_plus_frame_aux": {
+      "name": "hydra_med+aux",
+      "cfg": {
+        "d_pod": 40,
+        "d_model": 96,
+        "n_layers": 3,
+        "headdim": 32,
+        "dropout": 0.28,
+        "use_frame_aux": true
+      },
+      "n_params": 493735,
+      "fold_auc_mean": 0.7062292768959436,
+      "fold_auc_std": 0.023538701114784726,
+      "fold_acc_mean": 0.6417777777777778,
+      "fold_acc_std": 0.022723240944291935,
+      "oof_auc_calibrated": 0.6976919958945678,
+      "oof_acc_calibrated": 0.6414965986394557,
+      "best_epochs": [
+        42,
+        41,
+        57,
+        32,
+        49
+      ],
+      "elapsed_seconds": 301.15480323001975
+    }
+  }
+}

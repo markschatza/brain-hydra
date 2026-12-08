@@ -178,6 +178,7 @@ class BrainSequenceClassifier(nn.Module):
         mlp_ratio: float = 2.0,
         dropout: float = 0.25,
         centroids: torch.Tensor | None = None,
+        use_frame_aux: bool = False,
     ) -> None:
         super().__init__()
         self.backbone = backbone
@@ -226,6 +227,22 @@ class BrainSequenceClassifier(nn.Module):
             nn.Dropout(dropout),
             nn.Linear(d_model, 1),
         )
+        self.frame_head = nn.Linear(d_model, 3) if use_frame_aux else None
+
+    def encode_sequence(self, x: torch.Tensor, valid_mask: torch.Tensor) -> torch.Tensor:
+        h = self.pos_enc(self.spatial(x, valid_mask))
+        for layer in self.layers:
+            h = layer(h)
+        return self.final_norm(h)
+
+    def forward_with_aux(self, x: torch.Tensor, valid_mask: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
+        h = self.encode_sequence(x, valid_mask)
+        attn_scores = self.time_attn(h).squeeze(-1)
+        attn_weights = F.softmax(attn_scores.float(), dim=-1).to(h.dtype)
+        emb = torch.sum(h * attn_weights.unsqueeze(-1), dim=1)
+        logits = self.head(emb).squeeze(-1)
+        frame_logits = self.frame_head(h) if self.frame_head is not None else None
+        return logits, frame_logits
 
     def forward(
         self,
@@ -233,10 +250,7 @@ class BrainSequenceClassifier(nn.Module):
         valid_mask: torch.Tensor,
         return_extras: bool = False,
     ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        h = self.pos_enc(self.spatial(x, valid_mask))
-        for layer in self.layers:
-            h = layer(h)
-        h = self.final_norm(h)
+        h = self.encode_sequence(x, valid_mask)
 
         attn_scores = self.time_attn(h).squeeze(-1)
         attn_weights = F.softmax(attn_scores.float(), dim=-1).to(h.dtype)
@@ -260,3 +274,36 @@ class BrainTransformerClassifier(BrainSequenceClassifier):
 
     def __init__(self, **kwargs) -> None:
         super().__init__(backbone="transformer", **kwargs)
+
+
+class BrainFullRunClassifier(BrainSequenceClassifier):
+    """Full-run (T ~ 1,720) continuous sequence decoder with per-block attention pooling."""
+
+    def __init__(self, **kwargs) -> None:
+        kwargs["use_frame_aux"] = True
+        super().__init__(**kwargs)
+
+    def forward_run(
+        self,
+        x: torch.Tensor,
+        valid_mask: torch.Tensor,
+        blocks_per_run: list[list[tuple[int, int, float]]],
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Encode full runs (B, T, ...) and pool each Story/Noise block interval."""
+        h = self.encode_sequence(x, valid_mask)  # (B, T, d_model)
+        frame_logits = self.frame_head(h)         # (B, T, 3)
+
+        embs = []
+        labels = []
+        for b_idx, blk_list in enumerate(blocks_per_run):
+            hb = h[b_idx]  # (T, d_model)
+            scores_b = self.time_attn(hb).squeeze(-1)  # (T,)
+            for s, e, lbl in blk_list:
+                w = F.softmax(scores_b[s:e].float(), dim=0).to(hb.dtype)
+                embs.append(torch.sum(hb[s:e] * w.unsqueeze(-1), dim=0))
+                labels.append(lbl)
+
+        block_embs = torch.stack(embs, dim=0)
+        block_logits = self.head(block_embs).squeeze(-1)
+        block_labels = torch.tensor(labels, dtype=torch.float32, device=x.device)
+        return block_logits, block_labels, frame_logits

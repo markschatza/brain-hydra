@@ -1,0 +1,56 @@
+{
+  "fullrun_hydra": {
+    "name": "fullrun_hydra",
+    "backbone": "hydra",
+    "cfg": {
+      "d_pod": 40,
+      "d_model": 96,
+      "n_layers": 3,
+      "headdim": 32,
+      "dropout": 0.28
+    },
+    "mlp_ratio": 2.0,
+    "n_params": 493735,
+    "fold_auc_mean": 0.856097442680776,
+    "fold_auc_std": 0.030282394452890663,
+    "fold_acc_mean": 0.7674074074074075,
+    "fold_acc_std": 0.02135467039955897,
+    "oof_auc_calibrated": 0.8523522565002678,
+    "oof_acc_calibrated": 0.7666666666666667,
+    "best_epochs": [
+      22,
+      24,
+      41,
+      25,
+      26
+    ],
+    "elapsed_seconds": 451.86935798596824
+  },
+  "fullrun_transformer": {
+    "name": "fullrun_transformer",
+    "backbone": "transformer",
+    "cfg": {
+      "d_pod": 40,
+      "d_model": 96,
+      "n_layers": 3,
+      "headdim": 32,
+      "dropout": 0.28
+    },
+    "mlp_ratio": 4.1855,
+    "n_params": 493933,
+    "fold_auc_mean": 0.9904503968253969,
+    "fold_auc_std": 0.01405881222466644,
+    "fold_acc_mean": 0.9862222222222222,
+    "fold_acc_std": 0.01527686865981977,
+    "oof_auc_calibrated": 0.985708149878027,
+    "oof_acc_calibrated": 0.9863945578231292,
+    "best_epochs": [
+      1,
+      2,
+      1,
+      32,
+      2
+    ],
+    "elapsed_seconds": 375.7498123419937
+  }
+}

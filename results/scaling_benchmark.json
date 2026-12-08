@@ -1,0 +1,55 @@
+{
+  "device": "AMD Radeon Graphics",
+  "rows": [
+    {
+      "B": 32,
+      "T": 106,
+      "hydra_chunked_ms": 22.04,
+      "hydra_chunked_vram_mb": 530.6,
+      "hydra_dense_ms": 18.91,
+      "hydra_dense_vram_mb": 517.7,
+      "transformer_sdpa_ms": 4.62,
+      "transformer_sdpa_vram_mb": 191.7
+    },
+    {
+      "B": 16,
+      "T": 256,
+      "hydra_chunked_ms": 20.39,
+      "hydra_chunked_vram_mb": 548.5,
+      "hydra_dense_ms": 33.04,
+      "hydra_dense_vram_mb": 1013.4,
+      "transformer_sdpa_ms": 4.93,
+      "transformer_sdpa_vram_mb": 216.4
+    },
+    {
+      "B": 8,
+      "T": 512,
+      "hydra_chunked_ms": 20.17,
+      "hydra_chunked_vram_mb": 548.7,
+      "hydra_dense_ms": 52.98,
+      "hydra_dense_vram_mb": 1718.4,
+      "transformer_sdpa_ms": 5.52,
+      "transformer_sdpa_vram_mb": 216.6
+    },
+    {
+      "B": 4,
+      "T": 1024,
+      "hydra_chunked_ms": 20.55,
+      "hydra_chunked_vram_mb": 549.1,
+      "hydra_dense_ms": 98.66,
+      "hydra_dense_vram_mb": 4779.5,
+      "transformer_sdpa_ms": 6.46,
+      "transformer_sdpa_vram_mb": 217.6
+    },
+    {
+      "B": 2,
+      "T": 2048,
+      "hydra_chunked_ms": 21.54,
+      "hydra_chunked_vram_mb": 550.5,
+      "hydra_dense_ms": 172.65,
+      "hydra_dense_vram_mb": 7224.5,
+      "transformer_sdpa_ms": 8.4,
+      "transformer_sdpa_vram_mb": 221.8
+    }
+  ]
+}

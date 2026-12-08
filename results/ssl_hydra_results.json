@@ -1,0 +1,55 @@
+{
+  "device": "AMD Radeon Graphics",
+  "mode": "joint_ssl",
+  "bf16": true,
+  "fold_auc_mean": 0.7082447641093476,
+  "fold_auc_std": 0.0347474719760216,
+  "fold_acc_mean": 0.6454814814814815,
+  "fold_acc_std": 0.030367118163719002,
+  "oof_auc_calibrated": 0.7002709064675432,
+  "oof_acc_calibrated": 0.6448979591836734,
+  "best_epochs": [
+    50,
+    42,
+    28,
+    28,
+    40
+  ],
+  "ses1_ses2_pearson_r": 0.39759909295269663,
+  "ses1_ses2_icc": 0.3811667027703879,
+  "pod_dropout_stress_test": {
+    "0%": {
+      "auc_mean": 0.7002709064675432,
+      "auc_std": 0.0,
+      "acc_mean": 0.6448979591836734,
+      "acc_std": 0.0
+    },
+    "20%": {
+      "auc_mean": 0.6904565434045338,
+      "auc_std": 0.005828017843095695,
+      "acc_mean": 0.6410884353741497,
+      "acc_std": 0.010863926409620186
+    },
+    "40%": {
+      "auc_mean": 0.6810432409115249,
+      "auc_std": 0.00593267334063464,
+      "acc_mean": 0.6310204081632652,
+      "acc_std": 0.005155726618094272
+    },
+    "60%": {
+      "auc_mean": 0.6552338683286726,
+      "auc_std": 0.009719408868852067,
+      "acc_mean": 0.6185034013605442,
+      "acc_std": 0.006075405050820697
+    }
+  },
+  "elapsed_seconds": 799.7659946940257,
+  "naive_mae_reference": {
+    "ssl_val_r2_mean": 0.2265,
+    "fold_auc_mean": 0.5975,
+    "fold_auc_std": 0.0303,
+    "oof_auc_calibrated": 0.5918,
+    "oof_acc_calibrated": 0.5721,
+    "ses1_ses2_icc": -0.039
+  }
+}

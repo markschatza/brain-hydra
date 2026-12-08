@@ -2,6 +2,7 @@
 
 from brain_hydra.hydra import HydraBlock, HydraMixer, RMSNorm, SwiGLU
 from brain_hydra.model import (
+    BrainFullRunClassifier,
     BrainHydraClassifier,
     BrainSequenceClassifier,
     BrainTransformerClassifier,
@@ -10,6 +11,7 @@ from brain_hydra.model import (
 from brain_hydra.ssl import BrainHydraMAE
 
 __all__ = [
+    "BrainFullRunClassifier",
     "BrainHydraClassifier",
     "BrainHydraMAE",
     "BrainSequenceClassifier",

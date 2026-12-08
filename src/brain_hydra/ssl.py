@@ -89,28 +89,19 @@ class BrainHydraMAE(nn.Module):
         orig_valid_pd = valid_mask > 0.5  # (B, P, D)
         active_pods = orig_valid_pd.any(dim=-1)  # (B, P)
 
-        # 1. Spatial pod masking (~35% of active pods dropped for the window)
-        pod_masked = torch.zeros((B, P), dtype=torch.bool, device=device)
-        for i in range(B):
-            act_idx = torch.nonzero(active_pods[i], as_tuple=False).squeeze(-1)
-            n_act = int(act_idx.numel())
-            if n_act > 4:
-                n_drop = max(1, int(round(n_act * pod_mask_ratio)))
-                perm = torch.randperm(n_act, device=device)[:n_drop]
-                pod_masked[i, act_idx[perm]] = True
+        # 1. Spatial pod masking (~35% of active pods dropped for the window, vectorized)
+        pod_masked = active_pods & (torch.rand((B, P), device=device) < pod_mask_ratio)
 
         keep_pod = (~pod_masked).to(x.dtype)
         vm_vis = valid_mask * keep_pod.unsqueeze(-1)
         x_vis = x * keep_pod[:, None, :, None, None]
 
-        # 2. Contiguous temporal span masking (~30% of frames in 16-24 frame spans)
-        time_mask = torch.zeros((B, T), dtype=torch.bool, device=device)
-        target_masked_frames = max(1, int(round(T * time_mask_ratio)))
-        for i in range(B):
-            while int(time_mask[i].sum().item()) < target_masked_frames:
-                span_len = int(torch.randint(span_min, span_max + 1, (1,), device=device).item())
-                start = int(torch.randint(0, max(1, T - span_len + 1), (1,), device=device).item())
-                time_mask[i, start : start + span_len] = True
+        # 2. Contiguous temporal span masking (2 spans of ~20 frames, vectorized)
+        span_len = (span_min + span_max) // 2
+        n_spans = max(1, int(round((T * time_mask_ratio) / max(span_len, 1))))
+        starts = torch.randint(0, max(1, T - span_len + 1), (B, n_spans, 1), device=device)
+        t_grid = torch.arange(T, device=device).view(1, 1, T)
+        time_mask = ((t_grid >= starts) & (t_grid < starts + span_len)).any(dim=1)
 
         h = self.spatial(x_vis, vm_vis)  # (B, T, d_model)
         mask_tok = self.time_mask_token.to(h.dtype).expand(B, T, -1)

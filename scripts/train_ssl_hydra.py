@@ -340,8 +340,19 @@ def run_fold_joint_ssl(
         CACHE_DIR, META_PATH, allowed_subjects=tr_subs, signal_key="ts_filt",
         window_len=128, crops_per_run=12, deterministic=False,
     )
-    # Preload unlabeled runs onto GPU for zero DataLoader overhead
-    ssl_runs_gpu = [(r.to(device), vm.to(device)) for r, vm in ssl_tr_ds.runs]
+    # Pre-extract strided 128-frame windows into contiguous GPU tensors (zero Python loops!)
+    ssl_wins, ssl_vms = [], []
+    for ts_r, vm_r in ssl_tr_ds.runs:
+        t_run = ts_r.shape[0]
+        for s in range(0, max(1, t_run - 128 + 1), 64):
+            if s + 128 <= t_run:
+                w = ts_r[s : s + 128]
+                w = (w - w.mean(dim=0, keepdim=True)) * vm_r[None, :, :, None]
+                ssl_wins.append(w.to(torch.bfloat16))
+                ssl_vms.append(vm_r)
+    ssl_x_gpu = torch.stack(ssl_wins, dim=0).to(device)
+    ssl_vm_gpu = torch.stack(ssl_vms, dim=0).to(device)
+    n_ssl_wins = len(ssl_x_gpu)
 
     val_mask_sub = np.array([g in val_subs for g in groups_arr[tr_all_idx]])
     tr_idx_t = torch.tensor(tr_all_idx[~val_mask_sub], dtype=torch.long, device=device)
@@ -366,19 +377,6 @@ def run_fold_joint_ssl(
     best_clf_state = copy.deepcopy(clf.state_dict())
     best_ep = 0
     n_tr = len(tr_idx_t)
-    n_ssl_runs = len(ssl_runs_gpu)
-
-    def sample_ssl_batch(bs: int) -> tuple[torch.Tensor, torch.Tensor]:
-        r_ids = torch.randint(0, n_ssl_runs, (bs,))
-        wins, vms = [], []
-        for rid in r_ids.tolist():
-            ts_r, vm_r = ssl_runs_gpu[rid]
-            s = int(torch.randint(0, ts_r.shape[0] - 128 + 1, (1,)).item())
-            w = ts_r[s : s + 128]
-            w = (w - w.mean(dim=0, keepdim=True)) * vm_r[None, :, :, None]
-            wins.append(w)
-            vms.append(vm_r)
-        return torch.stack(wins, dim=0), torch.stack(vms, dim=0)
 
     for ep in range(1, epochs + 1):
         clf.train()
@@ -390,7 +388,8 @@ def run_fold_joint_ssl(
             vm = masks_gpu[b_idx]
             y = labels_gpu[b_idx]
             x_aug, vm_aug = apply_train_augmentations(x, vm, pod_drop_prob=0.20, shift_frames=2, noise_std=0.05)
-            x_u, vm_u = sample_ssl_batch(len(b_idx))
+            u_idx = torch.randint(0, n_ssl_wins, (len(b_idx),), device=device)
+            x_u, vm_u = ssl_x_gpu[u_idx].float(), ssl_vm_gpu[u_idx]
 
             opt.zero_grad(set_to_none=True)
             with torch.amp.autocast(device.type, dtype=torch.bfloat16, enabled=(use_bf16 and device.type == "cuda")):
