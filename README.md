@@ -1,97 +1,61 @@
-# brain-hydra
+# brain-hydra (`brain-age` branch)
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/markschatza/brain-hydra/blob/main/notebooks/brain_hydra_colab.ipynb)
+Brain Age prediction pipeline for **Kernel Flow2 Time-Domain fNIRS (TD-fNIRS)** on OpenNeuro [`ds006545`](https://openneuro.org/datasets/ds006545) (49 subjects spanning ages **15–74 years** × 2 sessions = 98 runs, strict 5-fold age-stratified unseen-subject CV with zero test leakage).
 
-Bidirectional Mamba-2 (**Hydra**) with exact **Chunked $O(T)$ State-Space Duality (SSD)** for **Kernel Flow2 Time-Domain fNIRS (TD-fNIRS)** neural decoding on OpenNeuro [`ds006545`](https://openneuro.org/datasets/ds006545) (49 subjects × 2 sessions = 98 runs, strict 5-fold unseen-subject CV with zero test leakage).
+| Model (Unseen-Subject 5-Fold CV, `N = 49`) | Subject MAE (Years ↓) | Pearson `r` (↑) | `R²` (↑) | Age `≥ 45` ROC-AUC | Day 1 ↔ Day 2 `r` |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Ridge Linear (`ts_hp` Spectral + FC)** | **8.00 yrs** | **0.735** | **0.534** | 0.850 | **0.925** |
+| Ridge Linear (`ts_hp` Spectral Only) | 8.06 yrs | 0.732 | 0.530 | 0.847 | 0.912 |
+| Ridge Linear (`ts_filt` Hemodynamic + FC) | 8.22 yrs | 0.716 | 0.510 | **0.859** | 0.917 |
+| Hybrid Ensemble (`Ridge + Brain-Hydra`) | 8.61 yrs | 0.693 | 0.477 | 0.815 | — |
+| **Window Brain-Hydra (`493K`, `ts_filt`)** | 9.67 yrs | 0.531 | 0.262 | — | 0.896 |
+| Window Transformer (`494K`, matched) | 9.73 yrs | 0.573 | 0.264 | — | 0.828 |
+| **Ensembled Brain-Hydra (`4×5` Inner-CV)** | 9.88 yrs | 0.592 | 0.344 | 0.756 | 0.919 |
+| Ensembled Transformer (`4×5` Inner-CV) | 9.94 yrs | 0.579 | 0.332 | 0.719 | 0.905 |
+| Full-Run Chunked $O(T)$ Brain-Hydra (`T ≈ 1,756`) | 9.89 yrs | 0.533 | 0.246 | — | 0.885 |
+| Full-Run Transformer (`T ≈ 1,756`) | 10.08 yrs | 0.489 | 0.169 | — | 0.815 |
+| Dummy Mean Baseline | 12.55 yrs | -0.075 | -0.003 | 0.490 | — |
 
-| Model (`Story` vs. `Noise`, `[-4s, +24s]` @ `3.76 Hz`) | Params | Fold AUC (Mean ± SD) | Calibrated OOF AUC | OOF Acc |
-| :--- | :---: | :---: | :---: | :---: |
-| **Ensembled Param-Matched Transformer (`4×5` Inner-CV, `bf16`)** | 1.13M | **0.7804 ± 0.0458** | **0.7743** | **69.93%** |
-| **Ensembled Brain-Hydra (`4×5` Inner-CV, `bf16`)** | 1.13M | 0.7629 ± 0.0383 | 0.7583 | 69.18% |
-| **Single-Model Brain-Hydra (`bf16`)** | 1.13M | 0.7553 ± 0.0279 | 0.7512 | 68.78% |
-| Compact Transformer (`mlp_ratio=2.0`, `bf16`) | 712K | 0.7365 ± 0.0295 | 0.7303 | 66.94% |
-| Param-Matched Transformer (`mlp_ratio=4.145`, `bf16`) | 1.13M | 0.7327 ± 0.0367 | 0.7257 | 67.89% |
-| Full-Trajectory Linear (`24×1s`, `fp64`) | 15.1K | 0.7284 ± 0.0349 | 0.7221 | 67.14% |
+> **Key Takeaway:** Brain Age on Kernel Flow2 TD-fNIRS is **remarkably strong and reproducible** (`MAE = 8.00 yrs`, **`r = 0.735`**, **`R² = 0.534`**, Day 1 ↔ Day 2 **`r = 0.925`**). Ridge regression over un-standardized physical optical amplitude (`log RMS`), deep-to-shallow depth gradients, spectral bandpower (`0.01–1.50 Hz`), and functional connectivity beats pure temporal neural models (`MAE = 9.67–9.88 yrs`, `r = 0.592`) because per-run channel standardization (`ts / run_std`) removes absolute optical scattering and vascular pulse amplitude cues across age. Between neural architectures, **Brain-Hydra** outperforms the parameter-matched Transformer on full-run (`9.89` vs `10.08 yrs`), ensemble (`9.88` vs `9.94 yrs`, `r = 0.592` vs `0.579`), and Day 1 ↔ Day 2 reliability (`r = 0.919` vs `0.905`).
 
-> **Key Takeaway:** On single models, **Brain-Hydra** outperforms a parameter-matched SDPA Transformer by **+0.0226 Fold AUC** (`0.7553` vs `0.7327`) with tighter cross-fold variance and higher Day 1 ↔ Day 2 reliability (`ICC = 0.379` vs `0.181`). Training a 4-fold inner-subject CV ensemble over all 39 training subjects per outer fold lifts **Brain-Hydra** to **0.7629** and reduces the Transformer's higher single-model variance to reach **0.7804 Fold AUC** (**69.93%** OOF accuracy).
-
-![Benchmark progression](assets/benchmark_progression.png)
-
----
-
-## Overview & Native Raw Physics Input
-
-- **Cohort & Task:** 49 participants × 2 sessions on separate days (`task-audio`: alternating 20 s `Story` speech clips and 20 s `Noise` clips separated by ~10 s `Silence`).
-- **Native TD-fNIRS Input:** Full, un-averaged `3.76 Hz` time series across `35` canonical Flow2 optical modules × `3` source–detector depth bins (`<15 mm` scalp, `15–28 mm` mid-cortex, `>=28 mm` deep cortex) × `6` raw DTOF moments (`sum`, `mean`, `variance` at `690 nm` and `905 nm`) — `630` channels per frame, standardized strictly per-run (zero cross-subject leakage).
-- **Architecture (`src/brain_hydra/`):**
-  - `SpatialPodEncoder`: Encodes active `(pod, depth)` slots per frame with 3D optode coordinates, validity masks (no zero-filling dead channels), SDPA spatial self-attention across the 35 modules, and multi-query attention pooling.
-  - `HydraMixer` / `HydraBlock`: Pure-PyTorch Bidirectional Mamba-2 quasiseparable matrix mixer ([Hwang et al., NeurIPS 2024](https://arxiv.org/abs/2407.04620)) with **exact Chunked $O(T)$ SSD** (`chunk_size=64`), Pre-RMSNorm, and SwiGLU FFN running natively in `bfloat16` on both AMD ROCm and NVIDIA CUDA.
-  - `BrainTransformerClassifier`: Parameter-matched Pre-RMSNorm SDPA Transformer sharing the identical `SpatialPodEncoder` and temporal attention readout.
+![Brain Age progression](assets/brain_age_progression.png)
 
 ---
 
-## Chunked $O(T)$ SSD Scaling (`T = 106 → 2,048`)
+## Predicted vs. Chronological Age & Test-Retest Reliability
 
-`HydraMixer` uses exact intra-chunk + inter-chunk State-Space Duality (`chunk_size = 64`), verified numerically equivalent to the $O(T^2)$ dense matrix mixer (`atol < 1e-4` in `tests/test_hydra.py`). On an **AMD Radeon RX 7900 GRE (`bf16`, 4 temporal layers, `d_model=128`)**:
+Chronological age targets come from `participants.tsv` 5-year bins (`15-19` → `70-74`, midpoint `17..72` yrs, cohort mean `43.94 ± 14.61` yrs), split with strict age-stratified subject grouping ([`results/brain_age_folds.json`](results/brain_age_folds.json)). A standalone linear binary classifier (`LogisticRegression`) on `Age ≥ 45 vs. < 45` also reaches **0.833 ROC-AUC** (**79.6% accuracy**).
 
-| Batch × Seq Len | Chunked SSD Hydra $O(T)$ | Dense Hydra $O(T^2)$ | Fused SDPA Transformer |
-| :---: | :---: | :---: | :---: |
-| `B=32, T=106` | `22.04 ms` / `530.6 MB` | `18.91 ms` / `517.7 MB` | **`4.62 ms` / `191.7 MB`** |
-| `B=16, T=256` | `20.39 ms` / `548.5 MB` | `33.04 ms` / `1013.4 MB` | **`4.93 ms` / `216.4 MB`** |
-| `B=8, T=512` | `20.17 ms` / `548.7 MB` | `52.98 ms` / `1718.4 MB` | **`5.52 ms` / `216.6 MB`** |
-| `B=4, T=1024` | `20.55 ms` / `549.1 MB` | `98.66 ms` / `4779.5 MB` | **`6.46 ms` / `217.6 MB`** |
-| `B=2, T=2048` | **`21.54 ms` / `550.5 MB`** | `172.65 ms` / `7224.5 MB` | **`8.40 ms` / `221.8 MB`** |
-
-At `T = 2,048` (~9 minutes at `3.76 Hz`), Chunked SSD Hydra is **8.0× faster** and uses **13.1× less VRAM** than Dense Hydra while keeping constant ~550 MB memory.
-
-![Chunked O(T) scaling benchmark](assets/scaling_benchmark.png)
+![Brain Age scatter](assets/brain_age_scatter.png)
 
 ---
 
-## Hardware Fault Tolerance & Cortical Interpretability
+## Hardware Fault Tolerance & Scalp Importance
 
-### Whole-Pod Dropout Stress Test (`0% → 60%` modules masked at test time)
+Because biological Brain Age is reflected in global cerebrovascular/cortical state rather than a focal auditory region, **Ensembled Brain-Hydra** maintains stable MAE even under **60% whole-pod dropout** (`9.88 → 9.75 yrs` vs. Transformer `9.94 → 9.95 yrs`).
 
-| Dead Pods | Ensembled Transformer (`4×5`) AUC | Ensembled Brain-Hydra (`4×5`) AUC | Single Brain-Hydra AUC | Single Transformer AUC |
-| :---: | :---: | :---: | :---: | :---: |
-| `0%` | **0.7743** | 0.7583 | 0.7512 | 0.7257 |
-| `20%` | **0.7675** | 0.7509 | 0.7334 | 0.7126 |
-| `40%` | **0.7575** | 0.7372 | 0.7085 | 0.6916 |
-| `60%` | **0.7173** | 0.7015 | 0.6743 | 0.6610 |
-
-![Whole-pod dropout curve](assets/pod_dropout_curve.png)
-
-### Learned Temporal Attention & 2D Scalp Pod Importance
-
-Brain-Hydra's temporal attention suppresses the pre-stimulus `[-4 s, 0 s]` baseline and ramps smoothly through the `0–20 s` auditory stimulation and post-stimulus hemodynamic plateau. Leave-one-pod-out ablation on the 35 canonical Flow2 modules highlights bilateral temporal/auditory and prefrontal modules (`M025`, `M003`, `M024`, `M014`, `M027`, `M004`) as highest-leverage.
-
-![Temporal attention and 2D scalp pod importance](assets/temporal_and_scalp_map.png)
+![Brain Age dropout and scalp map](assets/brain_age_dropout_and_scalp.png)
 
 ---
 
-## Ablations & Methodological Audit
+## Side-by-Side Comparison: `main` (`Story vs. Noise`) vs. `brain-age`
 
-- **Model Size, Augmentations & Auxiliary Supervision (`scripts/train_story_noise_sweep.py`, `bs=64`):** `hydra_med` (`493K`, `0.7111`) > `hydra_base` (`1.13M`, `0.7101`) > `hydra_small` (`282K`, `0.6878`). Adding cross-subject Mixup + amplitude jitter (`0.6839`) or frame-level 3-class `Silence/Noise/Story` supervision (`0.7062`) did not beat standard pod-dropout + temporal jitter + Gaussian noise on `bs=32` (`0.7553` single / `0.7629` ensemble).
-- **Self-Supervised Pretraining (`scripts/train_ssl_hydra.py`):** Naive MAE collapsed onto global Mayer waves (`0.5975` Fold AUC). Switching to a cortical-residual reconstruction target fixed collapse (`0.7082 ± 0.0347` Fold AUC, `0.381` ICC), but on 31 training subjects per fold, pure supervised training remained stronger (`0.7553`).
-- **Full-Run Schedule-Leakage Audit (`scripts/train_fullrun.py`):** Feeding entire ~7.5-minute continuous runs (`T ≈ 1,756`) produced `0.9905` Fold AUC (Epoch 1 `val_auc = 1.0000`) for `fullrun_transformer` and `0.8561` for `fullrun_hydra`. Inspecting all 98 runs showed `ds006545` uses a fixed alternating `['Story', 'Noise', 'Story', 'Noise', ...]` schedule at `[~10 s, ~40 s, ~70 s, ...]`, allowing full-run models with positional encodings or boundary cues to memorize wall-clock stimulus order instead of neural activity. We therefore **exclude** full-run task numbers from our `Story vs. Noise` leaderboard and use strictly baseline-subtracted `[-4 s, +24 s]` clip decoding.
+| Dimension | `main` (`Story` vs. `Noise` Task Decoding) | `brain-age` (Brain Age Prediction) |
+| :--- | :--- | :--- |
+| **Target & CV** | 1,470 trials across 49 subjects (5-fold subject CV) | 49 subjects, ages `17–72` yrs, 98 runs (5-fold age-stratified CV) |
+| **Best Linear Model** | `0.7284` Fold AUC (`67.14%` Acc) | **`8.00 yrs` MAE, `r = 0.735`, `R² = 0.534`** (`Age ≥ 45 AUC = 0.850`) |
+| **Best Single Neural** | **Brain-Hydra `0.7553` AUC** (vs Transformer `0.7327`) | **Window Brain-Hydra `9.67 yrs` MAE** (Full-run Hydra `9.89` vs Trans `10.08`) |
+| **Best `4×5` Ensemble** | **Ensembled Transformer `0.7804` AUC** (`69.93%` Acc) vs Hydra `0.7629` | **Ensembled Brain-Hydra `9.88 yrs` MAE, `r = 0.592`** vs Trans `9.94 yrs`, `r = 0.579` |
+| **Day 1 ↔ Day 2 Reliability** | `r = 0.388 / ICC = 0.379` (Hydra single) | **`r = 0.925` (Ridge)** / **`r = 0.919` (Ensembled Hydra)** |
+| **Dominant Signal Cue** | Localized temporal/prefrontal hemodynamic trajectory (`ts_filt`) | Global optical amplitude (`log RMS`), depth gradient, cardiac/vascular power (`ts_hp`) |
 
 ---
 
-## Quickstart & Reproducibility
+## Quickstart (`brain-age`)
 
 ```bash
-uv venv .venv
-uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/rocm7.2
-uv pip install --python .venv/bin/python -e .
-
-# Download OpenNeuro ds006545 & build 3.76 Hz multi-depth cache
-.venv/bin/python scripts/download_ds006545.py --mode full --workers 8
-.venv/bin/python scripts/extract_multidepth_timeseries.py
-
-# Unit tests & benchmarks
 .venv/bin/pytest -v
-.venv/bin/python scripts/benchmark_scaling.py
-.venv/bin/python -u scripts/train_ablation.py
-.venv/bin/python -u scripts/train_final_ensemble.py
-MPLBACKEND=Agg .venv/bin/python scripts/plot_results.py
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 .venv/bin/python -u scripts/train_brain_age_linear.py
+.venv/bin/python -u scripts/train_brain_age_neural.py
+MPLBACKEND=Agg .venv/bin/python scripts/plot_brain_age.py
 ```
