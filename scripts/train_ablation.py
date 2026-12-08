@@ -115,7 +115,7 @@ def predict_loader(
     return np.concatenate(all_logits), np.concatenate(all_labels), np.concatenate(all_attn)
 
 
-def make_model(backbone: str, centroids: torch.Tensor, device: torch.device) -> nn.Module:
+def make_model(backbone: str, centroids: torch.Tensor, device: torch.device, mlp_ratio: float = 2.0) -> nn.Module:
     cls = BrainHydraClassifier if backbone == "hydra" else BrainTransformerClassifier
     return cls(
         n_pods=35,
@@ -129,6 +129,7 @@ def make_model(backbone: str, centroids: torch.Tensor, device: torch.device) -> 
         expand=2,
         conv_kernel=5,
         n_attn_heads=4,
+        mlp_ratio=mlp_ratio,
         dropout=0.25,
         centroids=centroids,
     ).to(device)
@@ -143,6 +144,7 @@ def train_backbone(
     batch_size: int = 32,
     lr: float = 1e-3,
     weight_decay: float = 0.05,
+    mlp_ratio: float = 2.0,
     use_bf16: bool = True,
     seed: int = 42,
 ) -> dict:
@@ -180,7 +182,7 @@ def train_backbone(
         val_loader = DataLoader(Subset(dataset, val_idx.tolist()), batch_size=64, shuffle=False)
         te_loader = DataLoader(Subset(dataset, te_idx.tolist()), batch_size=64, shuffle=False)
 
-        model = make_model(backbone, dataset.centroids, device)
+        model = make_model(backbone, dataset.centroids, device, mlp_ratio=mlp_ratio)
         n_params = int(sum(p.numel() for p in model.parameters()))
         optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
         scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs, eta_min=1e-5)
@@ -265,7 +267,7 @@ def train_backbone(
         for s_idx in range(n_seeds):
             d_probs = np.zeros(len(dataset), dtype=np.float64)
             for state, cal, te_idx in fold_models:
-                m_eval = make_model(backbone, dataset.centroids, device)
+                m_eval = make_model(backbone, dataset.centroids, device, mlp_ratio=mlp_ratio)
                 m_eval.load_state_dict(state)
                 te_loader = DataLoader(Subset(dataset, te_idx.tolist()), batch_size=64, shuffle=False)
                 logits, _, _ = predict_loader(
@@ -301,18 +303,23 @@ def train_backbone(
     }
 
 
-def benchmark_temporal_scaling(device: torch.device, use_bf16: bool = True) -> list[dict]:
-    """Microbenchmark forward+backward speed and peak VRAM for Hydra vs Transformer across T."""
+def benchmark_temporal_scaling(
+    device: torch.device,
+    use_bf16: bool = True,
+    backbones: tuple[str, ...] = ("hydra", "transformer"),
+    mlp_ratio: float = 2.0,
+) -> list[dict]:
+    """Microbenchmark forward+backward speed and peak VRAM across T."""
     configs = [(32, 106), (16, 256), (8, 512), (4, 1024)]
     rows = []
     for B, T in configs:
         entry = {"B": B, "T": T}
-        for backbone in ("hydra", "transformer"):
+        for backbone in backbones:
             layers = nn.ModuleList(
                 [
                     HydraBlock(d_model=128, d_state=16, headdim=32, expand=2, conv_kernel=5, dropout=0.1)
                     if backbone == "hydra"
-                    else TransformerBlock(d_model=128, n_heads=4, dropout=0.1)
+                    else TransformerBlock(d_model=128, n_heads=4, mlp_ratio=mlp_ratio, dropout=0.1)
                     for _ in range(4)
                 ]
             ).to(device)
@@ -358,6 +365,8 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--no-bf16", action="store_true")
+    parser.add_argument("--only-matched-transformer", action="store_true")
+    parser.add_argument("--matched-mlp-ratio", type=float, default=4.145)
     args = parser.parse_args()
 
     use_bf16 = not args.no_bf16
@@ -369,6 +378,31 @@ def main() -> None:
         sub_to_fold = json.load(f)
 
     ds = MultiDepthAudioDataset(CACHE_DIR, META_PATH, signal_key=args.signal_key)
+
+    if args.only_matched_transformer:
+        with open(RESULTS_PATH) as f:
+            out = json.load(f)
+        print(f"\n=== Running Option A: Param-Matched Transformer (mlp_ratio={args.matched_mlp_ratio}) ===", flush=True)
+        matched_res = train_backbone(
+            "transformer", ds, sub_to_fold, device,
+            epochs=args.epochs, batch_size=args.batch_size, lr=args.lr,
+            mlp_ratio=args.matched_mlp_ratio, use_bf16=use_bf16,
+        )
+        matched_scaling = benchmark_temporal_scaling(
+            device, use_bf16=use_bf16, backbones=("transformer",), mlp_ratio=args.matched_mlp_ratio
+        )
+        out["transformer_matched"] = matched_res
+        out["scaling_transformer_matched"] = matched_scaling
+        with open(RESULTS_PATH, "w") as f:
+            json.dump(out, f, indent=2)
+        print(
+            f"\n=> transformer_matched ({matched_res['n_params']} params): "
+            f"Fold AUC={matched_res['fold_auc_mean']:.4f}±{matched_res['fold_auc_std']:.4f}, "
+            f"OOF AUC={matched_res['oof_auc_calibrated']:.4f}, Acc={matched_res['oof_acc_calibrated']:.4f}, "
+            f"Day1-2 ICC={matched_res['ses1_ses2_icc']:.3f}, {matched_res['elapsed_seconds']:.1f}s",
+            flush=True,
+        )
+        return
     hydra_res = train_backbone("hydra", ds, sub_to_fold, device, epochs=args.epochs, batch_size=args.batch_size, lr=args.lr, use_bf16=use_bf16)
     trans_res = train_backbone("transformer", ds, sub_to_fold, device, epochs=args.epochs, batch_size=args.batch_size, lr=args.lr, use_bf16=use_bf16)
 

@@ -30,7 +30,7 @@ class SinusoidalPositionalEncoding(nn.Module):
 class TransformerBlock(nn.Module):
     """Pre-RMSNorm Multi-Head Self-Attention (SDPA) + SwiGLU block."""
 
-    def __init__(self, d_model: int, n_heads: int = 4, dropout: float = 0.25) -> None:
+    def __init__(self, d_model: int, n_heads: int = 4, mlp_ratio: float = 2.0, dropout: float = 0.25) -> None:
         super().__init__()
         if d_model % n_heads != 0:
             raise ValueError(f"d_model ({d_model}) must be divisible by n_heads ({n_heads})")
@@ -44,7 +44,7 @@ class TransformerBlock(nn.Module):
         self.drop = nn.Dropout(dropout)
 
         self.norm2 = RMSNorm(d_model)
-        self.ffn = SwiGLU(d_model=d_model, mlp_ratio=2.0, dropout=dropout)
+        self.ffn = SwiGLU(d_model=d_model, mlp_ratio=mlp_ratio, dropout=dropout)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         B, T, C = x.shape
@@ -156,6 +156,7 @@ class BrainSequenceClassifier(nn.Module):
         expand: int = 2,
         conv_kernel: int = 5,
         n_attn_heads: int = 4,
+        mlp_ratio: float = 2.0,
         dropout: float = 0.25,
         centroids: torch.Tensor | None = None,
     ) -> None:
@@ -189,7 +190,7 @@ class BrainSequenceClassifier(nn.Module):
             self.pos_enc = SinusoidalPositionalEncoding(d_model)
             self.layers = nn.ModuleList(
                 [
-                    TransformerBlock(d_model=d_model, n_heads=n_attn_heads, dropout=dropout)
+                    TransformerBlock(d_model=d_model, n_heads=n_attn_heads, mlp_ratio=mlp_ratio, dropout=dropout)
                     for _ in range(n_layers)
                 ]
             )

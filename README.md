@@ -1,6 +1,15 @@
 # brain-hydra
 
-Bidirectional Mamba-2 (**Hydra**) neural decoding and foundation modeling for **Kernel Flow2 Time-Domain fNIRS (TD-fNIRS)** on OpenNeuro [`ds006545`](https://openneuro.org/datasets/ds006545) (`Reliability-Dubois2024`).
+Bidirectional Mamba-2 (**Hydra**) neural decoding and foundation modeling for **Kernel Flow2 Time-Domain fNIRS (TD-fNIRS)** on OpenNeuro [`ds006545`](https://openneuro.org/datasets/ds006545) (49 subjects × 2 sessions, strict 5-fold subject-grouped CV).
+
+| Model | Fold AUC (Mean ± SD) | OOF Acc | Day 1 ↔ Day 2 ICC |
+| :--- | :---: | :---: | :---: |
+| **Brain-Hydra (4L Mamba-2, `bf16`)** | **0.7553 ± 0.0279** | **68.78%** | 0.379 |
+| Brain-Transformer (4L, matched `bf16`) | 0.7365 ± 0.0295 | 66.94% | 0.233 |
+| DTOF Moments (Linear, all 6) | 0.7145 ± 0.0186 | 66.19% | **0.602** |
+| MBLL `HbO+HbR` (Linear baseline) | 0.5913 ± 0.0142 | 57.48% | 0.365 |
+
+![brain-hydra headline results](assets/hero.png)
 
 ## Overview
 
@@ -45,17 +54,18 @@ All models are evaluated on the exact same 5-fold subject-grouped split ([`resul
 | Model | Precision | Params | Fold AUC (Mean ± SD) | Calibrated OOF AUC | OOF Acc | Day 1 ↔ Day 2 `r` / `ICC(2,1)` | 5-Fold Train Time (RX 7900 GRE) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Brain-Hydra** | `bf16` | 1.13M | **0.7553 ± 0.0279** | **0.7512** | **68.78%** | **0.388 / 0.379** | 414.0 s (`1.38 s/ep`) |
-| Matched Transformer | `bf16` | 712K | 0.7365 ± 0.0295 | 0.7303 | 66.94% | 0.240 / 0.233 | **249.1 s (`0.83 s/ep`)** |
+| Transformer (Param-Matched, `mlp_ratio=4.145`) | `bf16` | 1.13M | 0.7327 ± 0.0367 | 0.7257 | 67.89% | 0.190 / 0.181 | 254.3 s (`0.85 s/ep`) |
+| Transformer (`mlp_ratio=2.0`) | `bf16` | 712K | 0.7365 ± 0.0295 | 0.7303 | 66.94% | 0.240 / 0.233 | **249.1 s (`0.83 s/ep`)** |
 | Full-Trajectory Linear (`24×1s`) | `fp64` | 15.1K | 0.7284 ± 0.0349 | 0.7221 | 67.14% | 0.471 / 0.469 | — |
 
 ### 2. Whole-Pod Dropout Stress Test (`0% → 60%` modules killed at test time)
 
-| Dead Pods | Brain-Hydra (`bf16`) AUC / Acc | Transformer (`bf16`) AUC / Acc |
-| :---: | :---: | :---: |
-| `0%` | **0.7512** / **68.78%** | 0.7303 / 66.94% |
-| `20%` | **0.7334** / **67.39%** | 0.7155 / 65.37% |
-| `40%` | **0.7085** / **65.18%** | 0.6985 / 64.48% |
-| `60%` | **0.6743** / **62.49%** | 0.6686 / 61.90% |
+| Dead Pods | Brain-Hydra (`1.13M`) AUC / Acc | Transformer (`1.13M`) AUC / Acc | Transformer (`712K`) AUC / Acc |
+| :---: | :---: | :---: | :---: |
+| `0%` | **0.7512** / **68.78%** | 0.7257 / 67.89% | 0.7303 / 66.94% |
+| `20%` | **0.7334** / **67.39%** | 0.7126 / 66.49% | 0.7155 / 65.37% |
+| `40%` | **0.7085** / **65.18%** | 0.6916 / 64.24% | 0.6985 / 64.48% |
+| `60%` | **0.6743** / **62.49%** | 0.6610 / 61.82% | 0.6686 / 61.90% |
 
 ### 3. Input Filtering Check (`float32` Brain-Hydra)
 
