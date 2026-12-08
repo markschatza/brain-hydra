@@ -42,8 +42,7 @@ def plot_benchmark_progression() -> None:
             "Brain-Transformer (4×5)",
             ens["ensemble_transformer"]["fold_auc_mean"],
             ens["ensemble_transformer"]["fold_auc_std"],
-            ens["ensemble_transformer"]["oof_acc_calibrated"],
-            "#1D4ED8",
+            "#1E3A5F",
             True,
             0.0,
         ),
@@ -51,97 +50,129 @@ def plot_benchmark_progression() -> None:
             "Brain-Hydra (4×5)",
             ens["ensemble_hydra"]["fold_auc_mean"],
             ens["ensemble_hydra"]["fold_auc_std"],
-            ens["ensemble_hydra"]["oof_acc_calibrated"],
-            "#0F766E",
-            True,
-            1.0,
+            "#0D9488",
+            False,
+            0.95,
         ),
         (
             "Brain-Hydra (1.13M)",
             ab["hydra"]["fold_auc_mean"],
             ab["hydra"]["fold_auc_std"],
-            ab["hydra"]["oof_acc_calibrated"],
-            "#14B8A6",
+            "#0D9488",
             True,
-            2.35,
+            2.45,
         ),
         (
             "Brain-Transformer (1.13M)",
             ab["transformer_matched"]["fold_auc_mean"],
             ab["transformer_matched"]["fold_auc_std"],
-            ab["transformer_matched"]["oof_acc_calibrated"],
-            "#D97706",
+            "#1E3A5F",
             False,
-            3.35,
+            3.40,
         ),
         (
             "Linear Baseline (15K)",
             0.7284,
             0.0349,
-            0.6714,
             "#94A3B8",
             False,
             4.35,
         ),
     ]
 
-    fig, ax = plt.subplots(figsize=(7.8, 3.8), dpi=300)
-    fig.patch.set_facecolor("#FFFFFF")
-    ax.set_facecolor("#FFFFFF")
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.spines["left"].set_color("#CBD5E1")
-    ax.spines["bottom"].set_color("#CBD5E1")
-    ax.set_axisbelow(True)
-    ax.grid(True, axis="x", linestyle="--", linewidth=0.6, color="#E5E7EB")
+    with plt.rc_context({"font.sans-serif": ["Noto Sans", "DejaVu Sans"]}):
+        fig, ax = plt.subplots(figsize=(7.6, 3.65), dpi=300)
+        fig.patch.set_facecolor("#FFFFFF")
+        ax.set_facecolor("#FFFFFF")
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        ax.spines["left"].set_visible(False)
+        ax.spines["bottom"].set_color("#CBD5E1")
+        ax.spines["bottom"].set_linewidth(0.9)
+        ax.set_axisbelow(True)
+        ax.grid(True, axis="x", linestyle="-", linewidth=0.6, color="#E2E8F0")
 
-    y_pos = np.array([r[6] for r in rows])
-    for label, auc, std, acc, color, is_bold, y in rows:
-        ax.barh(y, auc, height=0.58, color=color, alpha=0.92, edgecolor="none", zorder=3)
-        ax.errorbar(
-            auc, y, xerr=std, fmt="none", ecolor="#334155", elinewidth=1.1, capsize=2.8, zorder=4
-        )
-        ax.text(
-            auc + std + 0.008,
-            y,
-            f"{auc:.3f} ({acc * 100:.1f}%)",
-            va="center",
-            ha="left",
-            fontsize=8.8,
-            fontweight="bold" if is_bold else "normal",
+        # Subtle alternating row bands for scanability
+        for idx, (_, _, _, _, _, y) in enumerate(rows):
+            if idx % 2 == 0:
+                ax.axhspan(y - 0.42, y + 0.42, color="#F8FAFC", zorder=0)
+
+        # Group divider & clean left-aligned section labels
+        ax.axhline(1.62, color="#E2E8F0", linewidth=0.9, zorder=1)
+        ax.text(0.653, -0.62, "4×5 ENSEMBLE", ha="left", va="center", fontsize=7.6, fontweight="bold", color="#64748B")
+        ax.text(0.653, 1.88, "SINGLE MODEL", ha="left", va="center", fontsize=7.6, fontweight="bold", color="#64748B")
+
+        y_pos = np.array([r[5] for r in rows])
+        for label, auc, std, color, is_winner, y in rows:
+            # Horizontal +/- 1 SD whisker with subtle end caps
+            ax.plot(
+                [auc - std, auc + std],
+                [y, y],
+                color=color,
+                linewidth=2.2,
+                solid_capstyle="round",
+                alpha=0.82,
+                zorder=3,
+            )
+            cap_h = 0.085
+            ax.plot([auc - std, auc - std], [y - cap_h, y + cap_h], color=color, linewidth=1.4, alpha=0.82, zorder=3)
+            ax.plot([auc + std, auc + std], [y - cap_h, y + cap_h], color=color, linewidth=1.4, alpha=0.82, zorder=3)
+
+            # White-haloed circular point estimate
+            ax.scatter(
+                [auc],
+                [y],
+                s=76 if is_winner else 62,
+                color=color,
+                edgecolors="#FFFFFF",
+                linewidths=1.6,
+                zorder=4,
+            )
+
+            # Clean numeric label to the right of the upper whisker
+            ax.text(
+                auc + std + 0.006,
+                y,
+                f"{auc:.3f} ± {std:.3f}",
+                va="center",
+                ha="left",
+                fontsize=8.8,
+                fontweight="bold" if is_winner else "normal",
+                color="#0F172A" if is_winner else "#334155",
+            )
+
+        ax.set_yticks(y_pos)
+        ax.set_yticklabels([r[0] for r in rows], fontsize=9.1, color="#0F172A")
+        ax.tick_params(axis="y", length=0, pad=8)
+        ax.invert_yaxis()
+        ax.set_xlim(0.65, 0.89)
+        ax.set_ylim(4.90, -0.88)
+        ax.set_xticks([0.65, 0.70, 0.75, 0.80, 0.85])
+        ax.tick_params(axis="x", labelsize=8.6, colors="#64748B", length=3, color="#CBD5E1")
+        ax.set_xlabel("ROC-AUC", fontsize=9.2, color="#334155", labelpad=6)
+
+        ax.set_title(
+            "Speech vs Noise Classification",
+            loc="left",
+            pad=22,
+            fontsize=12.0,
+            fontweight="bold",
             color="#0F172A",
         )
+        ax.text(
+            0.0,
+            1.03,
+            "OpenNeuro ds006545 (49 subjects) · 5 fold held out ROC-AUC (±1 SD, chance = 0.50)",
+            transform=ax.transAxes,
+            ha="left",
+            va="bottom",
+            fontsize=8.5,
+            color="#64748B",
+        )
 
-    ax.axhline(1.675, color="#CBD5E1", linewidth=0.9, linestyle="-", zorder=2)
-    ax.text(0.895, -0.36, "4×5 Ensemble", ha="right", va="center", fontsize=7.8, color="#64748B", style="italic")
-    ax.text(0.895, 1.98, "Single Model", ha="right", va="center", fontsize=7.8, color="#64748B", style="italic")
-
-    ax.axvline(0.50, color="#94A3B8", linestyle="--", linewidth=1.0, zorder=2)
-    ax.text(0.504, 4.78, "Chance", fontsize=7.6, color="#64748B", va="center", ha="left")
-
-    ax.set_yticks(y_pos)
-    ax.set_yticklabels([r[0] for r in rows], fontsize=9.0, color="#0F172A")
-    ax.invert_yaxis()
-    ax.set_xlim(0.48, 0.90)
-    ax.set_ylim(4.95, -0.58)
-    ax.set_xticks([0.50, 0.60, 0.70, 0.80, 0.90])
-    ax.tick_params(axis="x", labelsize=8.6, colors="#64748B")
-    ax.set_xlabel("5-Fold Unseen-Subject ROC-AUC (±1 SD)", fontsize=9.2, color="#0F172A")
-
-    ax.set_title("Story vs. Noise Decoding (ds006545, 49 Subjects)", loc="left", pad=18, fontsize=11.2, fontweight="bold", color="#0F172A")
-    ax.text(
-        0.0, 1.03,
-        "5-fold unseen-subject ROC-AUC (±1 SD) · calibrated OOF accuracy in parentheses",
-        transform=ax.transAxes,
-        ha="left",
-        va="bottom",
-        fontsize=8.3,
-        color="#64748B",
-    )
-
-    plt.tight_layout()
-    fig.savefig(ASSETS / "benchmark_progression.png", dpi=300)
-    plt.close(fig)
+        plt.tight_layout()
+        fig.savefig(ASSETS / "benchmark_progression.png", dpi=300)
+        plt.close(fig)
 
 
 def plot_pod_dropout_curve() -> None:
