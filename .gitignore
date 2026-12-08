@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+cache/
+results/*.npz
+*.snirf
+*.npz
+*.part
+ds006545*/
+.DS_Store

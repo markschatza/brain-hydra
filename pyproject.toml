@@ -1,0 +1,14 @@
+[project]
+name = "brain-hydra"
+version = "0.1.0"
+description = "Bidirectional Mamba-2 (Hydra) decoding and foundation modeling for Kernel Flow2 TD-fNIRS"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "h5py>=3.11",
+    "numpy>=2.0",
+    "pandas>=2.2",
+    "scikit-learn>=1.5",
+    "scipy>=1.13",
+    "tqdm>=4.66",
+]
