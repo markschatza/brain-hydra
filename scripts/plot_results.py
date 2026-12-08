@@ -36,76 +36,111 @@ def plot_benchmark_progression() -> None:
     with open(RESULTS / "final_ensemble_results.json") as f:
         ens = json.load(f)
 
-    entries = [
-        ("Full-Trajectory Linear\n(24x1s, 15.1K)", 0.7284, 0.0349, 0.6714, "#7f8c8d"),
+    # Grouped from top to bottom: 4x5 Inner-CV Ensemble, then Single Model
+    rows = [
         (
-            "Param-Matched Transformer\n(Clip, 1.13M)",
-            ab["transformer_matched"]["fold_auc_mean"],
-            ab["transformer_matched"]["fold_auc_std"],
-            ab["transformer_matched"]["oof_acc_calibrated"],
-            "#3498db",
-        ),
-        (
-            "Compact Transformer\n(Clip, 712K)",
-            ab["transformer"]["fold_auc_mean"],
-            ab["transformer"]["fold_auc_std"],
-            ab["transformer"]["oof_acc_calibrated"],
-            "#5dade2",
-        ),
-        (
-            "Brain-Hydra\n(Clip, 1.13M)",
-            ab["hydra"]["fold_auc_mean"],
-            ab["hydra"]["fold_auc_std"],
-            ab["hydra"]["oof_acc_calibrated"],
-            "#e67e22",
-        ),
-        (
-            "Ensembled Transformer\n(4x5 Inner-CV, 1.13M)",
+            "Brain-Transformer (4×5)",
             ens["ensemble_transformer"]["fold_auc_mean"],
             ens["ensemble_transformer"]["fold_auc_std"],
             ens["ensemble_transformer"]["oof_acc_calibrated"],
-            "#1f618d",
+            "#1D4ED8",
+            True,
+            0.0,
         ),
         (
-            "Ensembled Brain-Hydra\n(4x5 Inner-CV, 1.13M)",
+            "Brain-Hydra (4×5)",
             ens["ensemble_hydra"]["fold_auc_mean"],
             ens["ensemble_hydra"]["fold_auc_std"],
             ens["ensemble_hydra"]["oof_acc_calibrated"],
-            "#8e44ad",
+            "#0F766E",
+            True,
+            1.0,
+        ),
+        (
+            "Brain-Hydra (1.13M)",
+            ab["hydra"]["fold_auc_mean"],
+            ab["hydra"]["fold_auc_std"],
+            ab["hydra"]["oof_acc_calibrated"],
+            "#14B8A6",
+            True,
+            2.35,
+        ),
+        (
+            "Brain-Transformer (1.13M)",
+            ab["transformer_matched"]["fold_auc_mean"],
+            ab["transformer_matched"]["fold_auc_std"],
+            ab["transformer_matched"]["oof_acc_calibrated"],
+            "#D97706",
+            False,
+            3.35,
+        ),
+        (
+            "Linear Baseline (15K)",
+            0.7284,
+            0.0349,
+            0.6714,
+            "#94A3B8",
+            False,
+            4.35,
         ),
     ]
 
-    labels = [e[0] for e in entries]
-    aucs = [e[1] for e in entries]
-    stds = [e[2] for e in entries]
-    accs = [e[3] * 100.0 for e in entries]
-    colors = [e[4] for e in entries]
+    fig, ax = plt.subplots(figsize=(7.8, 3.8), dpi=300)
+    fig.patch.set_facecolor("#FFFFFF")
+    ax.set_facecolor("#FFFFFF")
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_color("#CBD5E1")
+    ax.spines["bottom"].set_color("#CBD5E1")
+    ax.set_axisbelow(True)
+    ax.grid(True, axis="x", linestyle="--", linewidth=0.6, color="#E5E7EB")
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.5, 5.2), sharey=True)
-    y = np.arange(len(entries))
+    y_pos = np.array([r[6] for r in rows])
+    for label, auc, std, acc, color, is_bold, y in rows:
+        ax.barh(y, auc, height=0.58, color=color, alpha=0.92, edgecolor="none", zorder=3)
+        ax.errorbar(
+            auc, y, xerr=std, fmt="none", ecolor="#334155", elinewidth=1.1, capsize=2.8, zorder=4
+        )
+        ax.text(
+            auc + std + 0.008,
+            y,
+            f"{auc:.3f} ({acc * 100:.1f}%)",
+            va="center",
+            ha="left",
+            fontsize=8.8,
+            fontweight="bold" if is_bold else "normal",
+            color="#0F172A",
+        )
 
-    ax1.barh(y, aucs, xerr=stds, color=colors, alpha=0.90, capsize=4, edgecolor="black", linewidth=0.6)
-    ax1.axvline(0.5, color="#bdc3c7", linestyle="--", linewidth=1)
-    ax1.set_xlim(0.55, 0.85)
-    ax1.set_yticks(y)
-    ax1.set_yticklabels(labels, fontsize=9.5)
-    ax1.invert_yaxis()
-    ax1.set_xlabel("5-Fold Unseen-Subject ROC-AUC (Mean ± SD)")
-    ax1.set_title("Story vs. Noise Discrimination (ROC-AUC)")
-    for i, (m, s) in enumerate(zip(aucs, stds)):
-        ax1.text(m + s + 0.005, i, f"{m:.4f}", va="center", fontsize=9, fontweight="bold")
+    ax.axhline(1.675, color="#CBD5E1", linewidth=0.9, linestyle="-", zorder=2)
+    ax.text(0.895, -0.36, "4×5 Ensemble", ha="right", va="center", fontsize=7.8, color="#64748B", style="italic")
+    ax.text(0.895, 1.98, "Single Model", ha="right", va="center", fontsize=7.8, color="#64748B", style="italic")
 
-    ax2.barh(y, accs, color=colors, alpha=0.85, edgecolor="black", linewidth=0.6)
-    ax2.axvline(50.0, color="#bdc3c7", linestyle="--", linewidth=1)
-    ax2.set_xlim(55, 80)
-    ax2.set_xlabel("Calibrated Out-of-Fold Accuracy (%)")
-    ax2.set_title("Calibrated OOF Accuracy (%)")
-    for i, a in enumerate(accs):
-        ax2.text(a + 0.4, i, f"{a:.2f}%", va="center", fontsize=9, fontweight="bold")
+    ax.axvline(0.50, color="#94A3B8", linestyle="--", linewidth=1.0, zorder=2)
+    ax.text(0.504, 4.78, "Chance", fontsize=7.6, color="#64748B", va="center", ha="left")
 
-    fig.suptitle("Brain-Hydra Story vs. Noise Progression (ds006545, 49 Subjects, Zero Test Leakage)", y=1.02, fontsize=13, fontweight="bold")
+    ax.set_yticks(y_pos)
+    ax.set_yticklabels([r[0] for r in rows], fontsize=9.0, color="#0F172A")
+    ax.invert_yaxis()
+    ax.set_xlim(0.48, 0.90)
+    ax.set_ylim(4.95, -0.58)
+    ax.set_xticks([0.50, 0.60, 0.70, 0.80, 0.90])
+    ax.tick_params(axis="x", labelsize=8.6, colors="#64748B")
+    ax.set_xlabel("5-Fold Unseen-Subject ROC-AUC (±1 SD)", fontsize=9.2, color="#0F172A")
+
+    ax.set_title("Story vs. Noise Decoding (ds006545, 49 Subjects)", loc="left", pad=18, fontsize=11.2, fontweight="bold", color="#0F172A")
+    ax.text(
+        0.0, 1.03,
+        "5-fold unseen-subject ROC-AUC (±1 SD) · calibrated OOF accuracy in parentheses",
+        transform=ax.transAxes,
+        ha="left",
+        va="bottom",
+        fontsize=8.3,
+        color="#64748B",
+    )
+
     plt.tight_layout()
-    fig.savefig(ASSETS / "benchmark_progression.png")
+    fig.savefig(ASSETS / "benchmark_progression.png", dpi=300)
     plt.close(fig)
 
 

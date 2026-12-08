@@ -2,20 +2,17 @@
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/markschatza/brain-hydra/blob/main/notebooks/brain_hydra_colab.ipynb)
 
-Bidirectional Mamba-2 (**Hydra**) with exact **Chunked $O(T)$ State-Space Duality (SSD)** for **Kernel Flow2 Time-Domain fNIRS (TD-fNIRS)** neural decoding on OpenNeuro [`ds006545`](https://openneuro.org/datasets/ds006545) (49 subjects × 2 sessions = 98 runs, strict 5-fold unseen-subject CV with zero test leakage).
+Bidirectional Mamba-2 (**Hydra**) with exact **Chunked $O(T)$ SSD** for **Kernel Flow2 TD-fNIRS** (`ds006545`: 49 subjects × 2 sessions, 5-fold unseen-subject CV, zero test leakage).
 
-| Model (`Story` vs. `Noise`, `[-4s, +24s]` @ `3.76 Hz`) | Params | Fold AUC (Mean ± SD) | Calibrated OOF AUC | OOF Acc |
-| :--- | :---: | :---: | :---: | :---: |
-| **Ensembled Param-Matched Transformer (`4×5` Inner-CV, `bf16`)** | 1.13M | **0.7804 ± 0.0458** | **0.7743** | **69.93%** |
-| **Ensembled Brain-Hydra (`4×5` Inner-CV, `bf16`)** | 1.13M | 0.7629 ± 0.0383 | 0.7583 | 69.18% |
-| **Single-Model Brain-Hydra (`bf16`)** | 1.13M | 0.7553 ± 0.0279 | 0.7512 | 68.78% |
-| Compact Transformer (`mlp_ratio=2.0`, `bf16`) | 712K | 0.7365 ± 0.0295 | 0.7303 | 66.94% |
-| Param-Matched Transformer (`mlp_ratio=4.145`, `bf16`) | 1.13M | 0.7327 ± 0.0367 | 0.7257 | 67.89% |
-| Full-Trajectory Linear (`24×1s`, `fp64`) | 15.1K | 0.7284 ± 0.0349 | 0.7221 | 67.14% |
+| Architecture (`ds006545`, 5-Fold Unseen-Subject CV) | Single Model AUC (Acc) | `4×5` Ensemble AUC (Acc) |
+| :--- | :---: | :---: |
+| **Brain-Hydra** (`1.13M`, Chunked $O(T)$ Mamba-2) | **0.755 ± 0.028** (`68.8%`) | 0.763 ± 0.038 (`69.2%`) |
+| **Brain-Transformer** (`1.13M`, Param-Matched SDPA) | 0.733 ± 0.037 (`67.9%`) | **0.780 ± 0.046** (`69.9%`) |
+| **Linear Baseline** (`15K`, Full-Trajectory DTOF) | 0.728 ± 0.035 (`67.1%`) | — |
 
-> **Key Takeaway:** On single models, **Brain-Hydra** outperforms a parameter-matched SDPA Transformer by **+0.0226 Fold AUC** (`0.7553` vs `0.7327`) with tighter cross-fold variance and higher Day 1 ↔ Day 2 reliability (`ICC = 0.379` vs `0.181`). Training a 4-fold inner-subject CV ensemble over all 39 training subjects per outer fold lifts **Brain-Hydra** to **0.7629** and reduces the Transformer's higher single-model variance to reach **0.7804 Fold AUC** (**69.93%** OOF accuracy).
+**Brain-Hydra** leads single-model decoding (**+0.023 AUC** and **2.1×** higher Day 1 ↔ Day 2 reliability, `ICC = 0.379` vs. `0.181`); `4×5` inner-CV ensembling lifts Hydra to **0.763** and tames Transformer variance to **0.780 AUC**. *(Compact `712K` Transformer: `0.7365 ± 0.0295`, `66.94%`.)*
 
-![Benchmark progression](assets/benchmark_progression.png)
+![Story vs. Noise benchmark](assets/benchmark_progression.png)
 
 ---
 
