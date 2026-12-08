@@ -1,83 +1,76 @@
 # brain-hydra
 
-Bidirectional Mamba-2 (**Hydra**) neural decoding and self-supervised foundation modeling for **Kernel Flow2 Time-Domain fNIRS (TD-fNIRS)** on OpenNeuro [`ds006545`](https://openneuro.org/datasets/ds006545) (`Reliability-Dubois2024`).
+Bidirectional Mamba-2 (**Hydra**) neural decoding and foundation modeling for **Kernel Flow2 Time-Domain fNIRS (TD-fNIRS)** on OpenNeuro [`ds006545`](https://openneuro.org/datasets/ds006545) (`Reliability-Dubois2024`).
 
-## Dataset
+## Overview
 
-- **Cohort:** 49 participants × 2 sessions on separate days (98 runs total, `task-audio`).
-- **Signals:** Raw DTOF statistical moments (`sum`, `mean`, `variance` at 690 nm and 905 nm) across 35 canonical Flow2 optical modules (`M000`–`M033`, `M038`) sampled at ~3.76 Hz.
-- **Task (`*_events.tsv`):** Passive auditory paradigm alternating 20 s `Story` (speech) and 20 s `Noise` blocks separated by ~10 s `Silence` blocks.
+- **Cohort & Task:** 49 participants × 2 sessions on separate days (98 runs total, `task-audio`: alternating 20 s `Story` speech clips and 20 s `Noise` clips).
+- **Native Raw Physics Input:** Full, un-averaged `3.76 Hz` time series across `35` canonical Flow2 optical modules × `3` source-detector depth bins (`<15 mm` scalp, `15–28 mm` mid-cortex, `>=28 mm` deep cortex) × `6` raw DTOF moments (`sum`, `mean`, `variance` at `690 nm` and `905 nm`).
+- **Architecture (`src/brain_hydra/`):**
+  - `SpatialPodEncoder`: Encodes active `(pod, depth)` slots per timestep with 3D optode coordinates, validity masks (no zero-filling dead channels), spatial self-attention across the 35 modules, and multi-query attention pooling.
+  - `HydraMixer` / `HydraBlock`: Pure-PyTorch Bidirectional Mamba-2 quasiseparable matrix mixer (Hwang et al., NeurIPS 2024) + Pre-RMSNorm + SwiGLU FFN, running natively in `bfloat16` on both AMD ROCm and NVIDIA CUDA.
+  - `BrainTransformerClassifier`: Parameter-aligned Pre-RMSNorm SDPA Transformer sharing the exact same `SpatialPodEncoder` and temporal attention readout for controlled ablations.
 
 ## Setup
 
 ```bash
 uv venv .venv
+# Install PyTorch (ROCm 7.2 example; or standard CUDA wheel)
+uv pip install --python .venv/bin/python torch --index-url https://download.pytorch.org/whl/rocm7.2
 uv pip install --python .venv/bin/python -e .
-# Or install directly:
-uv pip install --python .venv/bin/python numpy scipy pandas scikit-learn h5py tqdm
 ```
 
-Download `ds006545` directly from OpenNeuro's public AWS S3 mirror (defaults to `~/datasets/ds006545`, or set `BRAIN_HYDRA_DATA_DIR` / `--data-dir`):
+Download `ds006545` from OpenNeuro's public AWS S3 mirror (defaults to `~/datasets/ds006545`, or set `BRAIN_HYDRA_DATA_DIR` / `--data-dir`) and cache the full `3.76 Hz` multi-depth pod time series:
 
 ```bash
 .venv/bin/python scripts/download_ds006545.py --mode full --workers 8
+.venv/bin/python scripts/extract_multidepth_timeseries.py
 ```
 
-## Model 1: Leak-Free Logistic Regression Baseline
-
-Extract pod-level HRF-lagged block features (both MBLL-derived `HbO`/`HbR` and raw DTOF moments) and evaluate 5-fold Subject-Grouped CV (`Story` vs. `Noise` and 3-class `Story / Noise / Silence`):
+Run unit tests and the `bfloat16` Hydra vs. Transformer 5-fold ablation:
 
 ```bash
-.venv/bin/python scripts/extract_features.py
-.venv/bin/python scripts/train_logreg_baseline.py
+.venv/bin/python tests/test_hydra.py
+.venv/bin/python -u scripts/train_ablation.py
 ```
 
-## Results
+---
 
-### Model 1: Leak-Free 5-Fold Subject-Grouped Logistic Regression (`ds006545`, 49 subjects × 2 sessions)
+## Results (`ds006545`, 5-Fold Unseen-Subject CV)
 
-**Binary `Story` vs. `Noise` (1,470 blocks: 784 `Story`, 686 `Noise`)**
+All models are evaluated on the exact same 5-fold subject-grouped split ([`results/subject_folds.json`](results/subject_folds.json), both sessions of every test subject held out, zero leakage).
 
-| Feature Set | OOF ROC-AUC | Fold AUC (Mean ± SD) | OOF Accuracy | Day 1 ↔ Day 2 `r` / `ICC(2,1)` |
-| :--- | :---: | :---: | :---: | :---: |
-| **DTOF Moments (all 6)** | **0.7152** | **0.7145 ± 0.0186** | **66.19%** | **0.599 / 0.602** |
-| DTOF Moments (all 6 + short-reg) | 0.7100 | 0.7147 ± 0.0076 | 65.65% | 0.379 / 0.380 |
-| Moment: `variance`-only (690+905) | 0.7091 | 0.7116 ± 0.0232 | 65.92% | 0.513 / 0.512 |
-| Moment: `mean`-only (690+905) | 0.6659 | 0.6675 ± 0.0195 | 63.88% | 0.564 / 0.541 |
-| Moment: `sum`-only (690+905) | 0.5932 | 0.5943 ± 0.0140 | 57.82% | 0.345 / 0.337 |
-| `HbO+HbR` (MBLL from `sum`) | 0.5903 | 0.5913 ± 0.0142 | 57.48% | 0.368 / 0.365 |
-| `HbO+HbR` (MBLL + short-reg) | 0.5535 | 0.5619 ± 0.0314 | 54.08% | -0.151 / -0.152 |
+### 1. `Story` vs. `Noise` Decoding (`ts_filt`, full `3.76 Hz`, `[-4s, +24s]`)
 
-**3-Class `Story` / `Noise` / `Silence` (2,940 blocks)**
+| Model | Precision | Params | Fold AUC (Mean ± SD) | Calibrated OOF AUC | OOF Acc | Day 1 ↔ Day 2 `r` / `ICC(2,1)` | 5-Fold Train Time (RX 7900 GRE) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Brain-Hydra** | `bf16` | 1.13M | **0.7553 ± 0.0279** | **0.7512** | **68.78%** | **0.388 / 0.379** | 414.0 s (`1.38 s/ep`) |
+| Matched Transformer | `bf16` | 712K | 0.7365 ± 0.0295 | 0.7303 | 66.94% | 0.240 / 0.233 | **249.1 s (`0.83 s/ep`)** |
+| Full-Trajectory Linear (`24×1s`) | `fp64` | 15.1K | 0.7284 ± 0.0349 | 0.7221 | 67.14% | 0.471 / 0.469 | — |
 
-| Feature Set | OOF Accuracy | Fold Acc (Mean ± SD) | OOF Macro-F1 |
+### 2. Whole-Pod Dropout Stress Test (`0% → 60%` modules killed at test time)
+
+| Dead Pods | Brain-Hydra (`bf16`) AUC / Acc | Transformer (`bf16`) AUC / Acc |
+| :---: | :---: | :---: |
+| `0%` | **0.7512** / **68.78%** | 0.7303 / 66.94% |
+| `20%` | **0.7334** / **67.39%** | 0.7155 / 65.37% |
+| `40%` | **0.7085** / **65.18%** | 0.6985 / 64.48% |
+| `60%` | **0.6743** / **62.49%** | 0.6686 / 61.90% |
+
+### 3. Input Filtering Check (`float32` Brain-Hydra)
+
+| Signal Variant | Fold AUC (Mean ± SD) | OOF Acc | Day 1 ↔ Day 2 `r` / `ICC(2,1)` |
 | :--- | :---: | :---: | :---: |
-| **DTOF Moments (all 6 + short-reg)** | **53.10%** | **53.17% ± 2.62%** | **0.4611** |
-| DTOF Moments (all 6) | 52.96% | 53.08% ± 3.41% | 0.4531 |
-| `HbO+HbR` (MBLL) | 49.52% | 49.51% ± 1.09% | 0.3514 |
+| `ts_filt` (`0.01–0.20 Hz` hemodynamic band) | **0.7320 ± 0.0319** | **66.39%** | **0.565 / 0.555** |
+| `ts_hp` (`>0.01 Hz` un-smoothed full spectrum) | 0.7240 ± 0.0245 | 65.78% | 0.335 / 0.335 |
 
-Key takeaway: deeper late-photon DTOF moments (`sum` 0.5932 → `mean` 0.6659 → `variance` 0.7091 → all 6 `0.7152` ROC-AUC) dramatically outperform standard `sum`-derived `HbO+HbR` (`0.5903`) and raise cross-session Day 1 ↔ Day 2 reliability from `ICC = 0.365` to `0.602`.
+### 4. Speed & VRAM Scaling Microbenchmark (RX 7900 GRE, `bf16`, 4 temporal layers, `d_model=128`)
 
-### Model 1b: Multi-Depth (3 SDS Bins) + Full-Trajectory Logistic Regression
+| Batch × Seq Len | Hydra (Pure-PyTorch Dense) | Transformer (Fused SDPA) |
+| :---: | :---: | :---: |
+| `B=32, T=106` | `21.31 ms` / `592.3 MB` | **`3.93 ms` / `158.0 MB`** |
+| `B=16, T=256` | `30.78 ms` / `1198.1 MB` | **`4.24 ms` / `176.7 MB`** |
+| `B=8, T=512` | `57.30 ms` / `2064.6 MB` | **`4.81 ms` / `178.2 MB`** |
+| `B=4, T=1024` | `108.46 ms` / `4316.8 MB` | **`5.79 ms` / `178.2 MB`** |
 
-Full `3.76 Hz` multi-depth pod time series (`T × 35 pods × 3 SDS bins × 6 moments`) cached via `scripts/extract_multidepth_timeseries.py` and evaluated on the exact same 5 subject folds (`scripts/train_logreg_multidepth.py`):
-
-**Binary `Story` vs. `Noise` — Temporal & Depth Ablations**
-
-| Representation | Dim | OOF ROC-AUC | Fold AUC (Mean ± SD) | OOF Acc | Day 1 ↔ Day 2 `r` / `ICC(2,1)` |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| Single-depth (`>=15 mm`) HRF `+5..+20s` | 210 | 0.7149 | 0.7141 ± 0.0185 | 66.19% | 0.600 / 0.604 |
-| Multi-depth (3 bins) HRF `+5..+20s` | 630 | 0.7079 | 0.7122 ± 0.0306 | 65.92% | 0.541 / 0.546 |
-| Multi-depth + `5×4s` bins (`0..+20s`) | 3,150 | 0.7106 | 0.7153 ± 0.0341 | 65.03% | 0.499 / 0.499 |
-| Multi-depth + `6×4s` bins (`0..+24s`) | 3,780 | 0.7195 | 0.7254 ± 0.0364 | 66.80% | 0.517 / 0.516 |
-| **Multi-depth + `24×1s` traj (`0..+24s`)** | **15,120** | **0.7221** | **0.7284 ± 0.0349** | **67.14%** | 0.471 / 0.469 |
-
-**Depth-Bin Control (`6×4s` bins, `0..+24s`)**
-
-| Depth Subset | Dim | OOF ROC-AUC | Fold AUC (Mean ± SD) | OOF Acc | Day 1 ↔ Day 2 `r` / `ICC(2,1)` |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| `short`-only (`<15 mm`) | 1,260 | 0.6342 | 0.6352 ± 0.0273 | 60.00% | 0.360 / 0.345 |
-| `long`-only (`>=28 mm`) | 1,260 | 0.6788 | 0.6805 ± 0.0352 | 63.54% | 0.418 / 0.421 |
-| `medium`-only (`15–28 mm`) | 1,260 | 0.7142 | 0.7172 ± 0.0240 | 65.99% | 0.487 / 0.485 |
-| `medium+long` (`>=15 mm`) | 2,520 | 0.7147 | 0.7194 ± 0.0319 | 66.60% | **0.598 / 0.597** |
-| **`all 3 bins` (`short+medium+long`)** | **3,780** | **0.7195** | **0.7254 ± 0.0364** | **66.80%** | 0.517 / 0.516 |
+*(Note: Our pure-PyTorch `HydraMixer` currently materializes the $T \times T$ quasiseparable matrix, which is fast enough for `T = 106` clips but scales $O(T^2)$ in memory; switching to chunked SSD / Triton kernels will restore $O(T)$ scaling for full-run `T = 1,720+` training.)*

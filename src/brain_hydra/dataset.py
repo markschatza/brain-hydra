@@ -1,0 +1,104 @@
+"""Full 3.76 Hz multi-depth TD-fNIRS dataset loader from cache/multidepth_runs."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import torch
+from torch.utils.data import Dataset
+
+
+class MultiDepthAudioDataset(Dataset):
+    """Loads full 3.76 Hz [-4s, +24s] raw DTOF moment clips with zero time averaging."""
+
+    def __init__(
+        self,
+        cache_dir: Path,
+        meta_path: Path,
+        signal_key: str = "ts_filt",
+        t_start: float = -4.0,
+        t_end: float = 24.0,
+        n_frames: int = 106,
+    ) -> None:
+        super().__init__()
+        with open(meta_path) as f:
+            meta = json.load(f)
+
+        self.modules: list[str] = meta["modules"]
+        self.centroids = torch.tensor(meta["centroids"], dtype=torch.float32)
+        self.time_grid = np.linspace(t_start, t_end, n_frames, dtype=np.float32)
+
+        clips: list[np.ndarray] = []
+        masks: list[np.ndarray] = []
+        meta_rows: list[dict] = []
+
+        for run_info in meta["runs"]:
+            npz = np.load(cache_dir / run_info["file"], allow_pickle=True)
+            ts = npz[signal_key].astype(np.float32)  # (T_run, 35, 3, 6)
+            counts = npz["pod_counts"]               # (35, 3)
+            tm = npz["time"].astype(np.float32)
+            onsets = npz["events_onset"]
+            ttypes = npz["events_trial_type"]
+
+            valid_mask = (counts > 0).astype(np.float32)  # (35, 3)
+
+            # Unsupervised per-run channel standardization (zero cross-subject leakage)
+            run_std = np.ones((1, 35, 3, 6), dtype=np.float32)
+            active_pd = counts > 0
+            if np.any(active_pd):
+                sub_ts = ts[:, active_pd, :]  # (T_run, N_active, 6)
+                sub_std = np.std(sub_ts, axis=0)
+                sub_std = np.where(np.isfinite(sub_std) & (sub_std > 1e-6), sub_std, 1.0)
+                run_std[0, active_pd, :] = sub_std.astype(np.float32)
+            ts_norm = np.nan_to_num(ts / run_std, nan=0.0)
+            ts_norm = np.clip(ts_norm, -6.0, 6.0).astype(np.float32)
+
+            # Pre-flatten spatial dims for fast 1D interpolation onto uniform grid
+            t_run = ts_norm.shape[0]
+            ts_flat = ts_norm.reshape(t_run, -1)  # (T_run, 630)
+
+            for idx, (onset, tt) in enumerate(zip(onsets, ttypes)):
+                tt_str = str(tt)
+                if tt_str not in ("Story", "Noise"):
+                    continue
+                target_t = float(onset) + self.time_grid
+                # Vectorized linear interpolation across all 630 channels
+                idx_hi = np.searchsorted(tm, target_t, side="right")
+                idx_hi = np.clip(idx_hi, 1, t_run - 1)
+                idx_lo = idx_hi - 1
+                t_lo = tm[idx_lo]
+                t_hi = tm[idx_hi]
+                w = ((target_t - t_lo) / np.maximum(t_hi - t_lo, 1e-6))[:, None]
+                clip_flat = (1.0 - w) * ts_flat[idx_lo] + w * ts_flat[idx_hi]
+                clip = clip_flat.reshape(n_frames, 35, 3, 6).astype(np.float32)
+
+                # Subtract each clip's pre-stimulus [-4s, 0s] baseline
+                base_mask = self.time_grid < 0.0
+                clip = clip - clip[base_mask].mean(axis=0, keepdims=True)
+                clip = clip * valid_mask[None, :, :, None]
+
+                clips.append(clip)
+                masks.append(valid_mask)
+                meta_rows.append(
+                    {
+                        "participant_id": run_info["participant_id"],
+                        "session_id": run_info["session_id"],
+                        "trial_idx": idx,
+                        "trial_type": tt_str,
+                        "label": 1.0 if tt_str == "Story" else 0.0,
+                    }
+                )
+
+        self.clips = torch.from_numpy(np.stack(clips, axis=0))       # (N, 106, 35, 3, 6)
+        self.masks = torch.from_numpy(np.stack(masks, axis=0))       # (N, 35, 3)
+        self.meta_df = pd.DataFrame(meta_rows)
+        self.labels = torch.tensor(self.meta_df["label"].to_numpy(), dtype=torch.float32)
+
+    def __len__(self) -> int:
+        return len(self.labels)
+
+    def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        return self.clips[idx], self.masks[idx], self.labels[idx]
