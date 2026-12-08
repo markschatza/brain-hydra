@@ -115,9 +115,15 @@ def predict_loader(
     return np.concatenate(all_logits), np.concatenate(all_labels), np.concatenate(all_attn)
 
 
-def make_model(backbone: str, centroids: torch.Tensor, device: torch.device, mlp_ratio: float = 2.0) -> nn.Module:
+def make_model(
+    backbone: str,
+    centroids: torch.Tensor,
+    device: torch.device,
+    mlp_ratio: float = 2.0,
+    use_compile: bool = False,
+) -> nn.Module:
     cls = BrainHydraClassifier if backbone == "hydra" else BrainTransformerClassifier
-    return cls(
+    m = cls(
         n_pods=35,
         n_depths=3,
         n_moments=6,
@@ -133,6 +139,7 @@ def make_model(backbone: str, centroids: torch.Tensor, device: torch.device, mlp
         dropout=0.25,
         centroids=centroids,
     ).to(device)
+    return torch.compile(m) if use_compile else m
 
 
 def train_backbone(
@@ -146,6 +153,7 @@ def train_backbone(
     weight_decay: float = 0.05,
     mlp_ratio: float = 2.0,
     use_bf16: bool = True,
+    use_compile: bool = False,
     seed: int = 42,
 ) -> dict:
     if device.type == "cuda":
@@ -182,7 +190,7 @@ def train_backbone(
         val_loader = DataLoader(Subset(dataset, val_idx.tolist()), batch_size=64, shuffle=False)
         te_loader = DataLoader(Subset(dataset, te_idx.tolist()), batch_size=64, shuffle=False)
 
-        model = make_model(backbone, dataset.centroids, device, mlp_ratio=mlp_ratio)
+        model = make_model(backbone, dataset.centroids, device, mlp_ratio=mlp_ratio, use_compile=use_compile)
         n_params = int(sum(p.numel() for p in model.parameters()))
         optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
         scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs, eta_min=1e-5)
@@ -365,6 +373,7 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--no-bf16", action="store_true")
+    parser.add_argument("--compile", action="store_true", help="Enable torch.compile (recommended on NVIDIA CUDA, off on ROCm)")
     parser.add_argument("--only-matched-transformer", action="store_true")
     parser.add_argument("--matched-mlp-ratio", type=float, default=4.145)
     args = parser.parse_args()
@@ -403,8 +412,16 @@ def main() -> None:
             flush=True,
         )
         return
-    hydra_res = train_backbone("hydra", ds, sub_to_fold, device, epochs=args.epochs, batch_size=args.batch_size, lr=args.lr, use_bf16=use_bf16)
-    trans_res = train_backbone("transformer", ds, sub_to_fold, device, epochs=args.epochs, batch_size=args.batch_size, lr=args.lr, use_bf16=use_bf16)
+    hydra_res = train_backbone(
+        "hydra", ds, sub_to_fold, device,
+        epochs=args.epochs, batch_size=args.batch_size, lr=args.lr,
+        use_bf16=use_bf16, use_compile=args.compile,
+    )
+    trans_res = train_backbone(
+        "transformer", ds, sub_to_fold, device,
+        epochs=args.epochs, batch_size=args.batch_size, lr=args.lr,
+        use_bf16=use_bf16, use_compile=args.compile,
+    )
 
     print("\n=== Sequence Scaling Microbenchmark (4 temporal layers, d_model=128, bfloat16) ===", flush=True)
     scaling = benchmark_temporal_scaling(device, use_bf16=use_bf16)

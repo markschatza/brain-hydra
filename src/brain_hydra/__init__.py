@@ -7,9 +7,11 @@ from brain_hydra.model import (
     BrainTransformerClassifier,
     TransformerBlock,
 )
+from brain_hydra.ssl import BrainHydraMAE
 
 __all__ = [
     "BrainHydraClassifier",
+    "BrainHydraMAE",
     "BrainSequenceClassifier",
     "BrainTransformerClassifier",
     "HydraBlock",

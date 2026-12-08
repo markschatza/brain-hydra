@@ -1,5 +1,7 @@
 # brain-hydra
 
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/markschatza/brain-hydra/blob/main/notebooks/brain_hydra_colab.ipynb)
+
 Bidirectional Mamba-2 (**Hydra**) neural decoding and foundation modeling for **Kernel Flow2 Time-Domain fNIRS (TD-fNIRS)** on OpenNeuro [`ds006545`](https://openneuro.org/datasets/ds006545) (49 subjects × 2 sessions, strict 5-fold subject-grouped CV).
 
 | Model | Fold AUC (Mean ± SD) | OOF Acc | Day 1 ↔ Day 2 ICC |

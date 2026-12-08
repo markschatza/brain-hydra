@@ -8,6 +8,17 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+_TRIL_CACHE: dict[tuple[int, torch.device], torch.Tensor] = {}
+
+
+def _get_strict_tril_mask(T: int, device: torch.device) -> torch.Tensor:
+    key = (T, device)
+    mask = _TRIL_CACHE.get(key)
+    if mask is None:
+        mask = torch.tril(torch.ones((T, T), device=device, dtype=torch.bool), diagonal=-1)
+        _TRIL_CACHE[key] = mask
+    return mask
+
 
 class RMSNorm(nn.Module):
     """Root Mean Square Layer Normalization."""
@@ -24,43 +35,34 @@ class RMSNorm(nn.Module):
         return (xf * rms).to(orig_dtype) * self.weight
 
 
-def _strictly_lower_ss_mixer(
+def _batched_strictly_lower_ss_mixer(
     u: torch.Tensor,
     B: torch.Tensor,
     C: torch.Tensor,
     dt: torch.Tensor,
     log_a: torch.Tensor,
 ) -> torch.Tensor:
-    """Exact strictly-lower-triangular semiseparable mixer in float32.
+    """Exact strictly-lower-triangular semiseparable mixer using batched bmm.
 
     Args:
-        u: (batch, heads, seq_len, headdim)
-        B: (batch, heads, seq_len, d_state)
-        C: (batch, heads, seq_len, d_state)
-        dt: (batch, heads, seq_len)
-        log_a: (batch, heads, seq_len) strictly negative decay steps
-    Returns:
-        y: (batch, heads, seq_len, headdim)
+        u: (batch_heads, seq_len, headdim)
+        B: (batch_heads, seq_len, d_state)
+        C: (batch_heads, seq_len, d_state)
+        dt: (batch_heads, seq_len)
+        log_a: (batch_heads, seq_len) strictly negative decay steps
     """
     orig_dtype = u.dtype
-    T = u.shape[2]
-    uf = u.float()
-    Bf = B.float()
-    Cf = C.float()
-    dtf = dt.float()
-    laf = log_a.float()
+    T = u.shape[1]
+    mask = _get_strict_tril_mask(T, u.device)
 
-    # cs[..., i] = sum_{k=0..i} log_a_k; diff[..., i, j] = sum_{k=j+1..i} log_a_k
-    cs = torch.cumsum(laf, dim=-1)
+    cs = torch.cumsum(log_a.float(), dim=-1)
     diff = cs.unsqueeze(-1) - cs.unsqueeze(-2)
-    mask = torch.tril(torch.ones((T, T), device=u.device, dtype=torch.bool), diagonal=-1)
-    L = torch.exp(diff.masked_fill(~mask, -60.0)) * mask
+    L = (torch.exp(diff.masked_fill(~mask, -60.0)) * mask).to(orig_dtype)
 
-    CB = torch.einsum("bhtn,bhsn->bhts", Cf, Bf)
+    CB = torch.bmm(C, B.transpose(1, 2))
     M = L * CB
-    u_scaled = uf * dtf.unsqueeze(-1)
-    y = torch.einsum("bhts,bhsp->bhtp", M, u_scaled)
-    return y.to(orig_dtype)
+    u_scaled = u * dt.to(orig_dtype).unsqueeze(-1)
+    return torch.bmm(M, u_scaled)
 
 
 class HydraMixer(nn.Module):
@@ -98,7 +100,6 @@ class HydraMixer(nn.Module):
             bias=True,
         )
 
-        # Initialize A in [1, 16] and dt_bias in [0.005, 0.1]
         A_init = torch.empty(self.n_heads).uniform_(1.0, 16.0)
         self.A_log_fwd = nn.Parameter(torch.log(A_init))
         self.A_log_bwd = nn.Parameter(torch.log(A_init.clone()))
@@ -116,7 +117,6 @@ class HydraMixer(nn.Module):
         self.out_proj = nn.Linear(self.d_inner, d_model, bias=False)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # x: (B, T, d_model)
         B_sz, T, _ = x.shape
         H, P, N = self.n_heads, self.headdim, self.d_state
         hn = H * N
@@ -131,30 +131,33 @@ class HydraMixer(nn.Module):
             conv_out, [self.d_inner, hn, hn, hn, hn], dim=-1
         )
 
-        u = u_flat.view(B_sz, T, H, P).permute(0, 2, 1, 3)  # (B, H, T, P)
-        B_f = B_fwd.view(B_sz, T, H, N).permute(0, 2, 1, 3)
-        C_f = C_fwd.view(B_sz, T, H, N).permute(0, 2, 1, 3)
-        B_b = B_bwd.view(B_sz, T, H, N).permute(0, 2, 1, 3)
-        C_b = C_bwd.view(B_sz, T, H, N).permute(0, 2, 1, 3)
+        u = u_flat.view(B_sz, T, H, P).permute(0, 2, 1, 3).reshape(B_sz * H, T, P)
+        B_f = B_fwd.view(B_sz, T, H, N).permute(0, 2, 1, 3).reshape(B_sz * H, T, N)
+        C_f = C_fwd.view(B_sz, T, H, N).permute(0, 2, 1, 3).reshape(B_sz * H, T, N)
+        B_b = B_bwd.view(B_sz, T, H, N).permute(0, 2, 1, 3).reshape(B_sz * H, T, N)
+        C_b = C_bwd.view(B_sz, T, H, N).permute(0, 2, 1, 3).reshape(B_sz * H, T, N)
 
-        dt_f = F.softplus(dt_fwd_raw + self.dt_bias_fwd).permute(0, 2, 1)  # (B, H, T)
-        dt_b = F.softplus(dt_bwd_raw + self.dt_bias_bwd).permute(0, 2, 1)
-        log_a_f = -torch.exp(self.A_log_fwd)[None, :, None] * dt_f
-        log_a_b = -torch.exp(self.A_log_bwd)[None, :, None] * dt_b
+        dt_f = F.softplus(dt_fwd_raw + self.dt_bias_fwd).permute(0, 2, 1).reshape(B_sz * H, T)
+        dt_b = F.softplus(dt_bwd_raw + self.dt_bias_bwd).permute(0, 2, 1).reshape(B_sz * H, T)
+        a_f = -torch.exp(self.A_log_fwd).repeat(B_sz).unsqueeze(-1)
+        a_b = -torch.exp(self.A_log_bwd).repeat(B_sz).unsqueeze(-1)
+        log_a_f = a_f * dt_f.float()
+        log_a_b = a_b * dt_b.float()
 
-        y_fwd = _strictly_lower_ss_mixer(u, B_f, C_f, dt_f, log_a_f)
+        # Combine forward and flipped backward passes into a single batched bmm call
+        u_both = torch.cat([u, torch.flip(u, dims=[1])], dim=0)
+        B_both = torch.cat([B_f, torch.flip(B_b, dims=[1])], dim=0)
+        C_both = torch.cat([C_f, torch.flip(C_b, dims=[1])], dim=0)
+        dt_both = torch.cat([dt_f, torch.flip(dt_b, dims=[1])], dim=0)
+        la_both = torch.cat([log_a_f, torch.flip(log_a_b, dims=[1])], dim=0)
 
-        y_bwd_rev = _strictly_lower_ss_mixer(
-            torch.flip(u, dims=[2]),
-            torch.flip(B_b, dims=[2]),
-            torch.flip(C_b, dims=[2]),
-            torch.flip(dt_b, dims=[2]),
-            torch.flip(log_a_b, dims=[2]),
-        )
-        y_bwd = torch.flip(y_bwd_rev, dims=[2])
+        y_both = _batched_strictly_lower_ss_mixer(u_both, B_both, C_both, dt_both, la_both)
+        y_fwd, y_bwd_rev = y_both.chunk(2, dim=0)
+        y_bwd = torch.flip(y_bwd_rev, dims=[1])
 
-        y = y_fwd + y_bwd + self.D[None, :, None, None] * u
-        y = y.permute(0, 2, 1, 3).reshape(B_sz, T, self.d_inner)
+        u_4d = u.view(B_sz, H, T, P)
+        y_4d = (y_fwd + y_bwd).view(B_sz, H, T, P) + self.D[None, :, None, None].to(u.dtype) * u_4d
+        y = y_4d.permute(0, 2, 1, 3).reshape(B_sz, T, self.d_inner)
         y = self.norm(y) * F.silu(z)
         return self.out_proj(self.drop(y))
 

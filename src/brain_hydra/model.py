@@ -61,7 +61,7 @@ class TransformerBlock(nn.Module):
 
 
 class SpatialPodEncoder(nn.Module):
-    """Encodes variable surviving (pod, depth) channels at each frame into a cortical state."""
+    """Encodes variable surviving (pod, depth) channels at each frame using fast SDPA."""
 
     def __init__(
         self,
@@ -76,6 +76,12 @@ class SpatialPodEncoder(nn.Module):
         centroids: torch.Tensor | None = None,
     ) -> None:
         super().__init__()
+        self.n_spatial_heads = n_spatial_heads
+        self.head_dim = d_pod // n_spatial_heads
+        self.n_queries = n_queries
+        self.d_pod = d_pod
+        self.dropout = dropout
+
         in_dim = n_depths * n_moments + n_depths
         self.pod_in = nn.Sequential(
             nn.Linear(in_dim, d_pod),
@@ -94,19 +100,15 @@ class SpatialPodEncoder(nn.Module):
         self.register_buffer("centroids_norm", centroids)
 
         self.spatial_norm = nn.LayerNorm(d_pod)
-        self.spatial_attn = nn.MultiheadAttention(
-            embed_dim=d_pod,
-            num_heads=n_spatial_heads,
-            dropout=dropout,
-            batch_first=True,
-        )
+        self.spatial_qkv = nn.Linear(d_pod, 3 * d_pod, bias=False)
+        self.spatial_out = nn.Linear(d_pod, d_pod, bias=False)
+        self.spatial_drop = nn.Dropout(dropout)
+
         self.spatial_queries = nn.Parameter(torch.randn(1, n_queries, d_pod) * 0.02)
-        self.pool_attn = nn.MultiheadAttention(
-            embed_dim=d_pod,
-            num_heads=n_spatial_heads,
-            dropout=dropout,
-            batch_first=True,
-        )
+        self.pool_q = nn.Linear(d_pod, d_pod, bias=False)
+        self.pool_kv = nn.Linear(d_pod, 2 * d_pod, bias=False)
+        self.pool_out = nn.Linear(d_pod, d_pod, bias=False)
+
         self.out_proj = nn.Sequential(
             nn.Linear(n_queries * d_pod, d_model),
             RMSNorm(d_model),
@@ -116,9 +118,12 @@ class SpatialPodEncoder(nn.Module):
     def forward(self, x: torch.Tensor, valid_mask: torch.Tensor) -> torch.Tensor:
         """Encode (B, T, P, D, M) + valid_mask (B, P, D) -> (B, T, d_model)."""
         B, T, P, D, M = x.shape
+        BT = B * T
+        H, Dh = self.n_spatial_heads, self.head_dim
+
         vm = valid_mask[:, None, :, :].expand(B, T, P, D)
-        x_masked = (x * vm.unsqueeze(-1)).reshape(B * T, P, D * M)
-        vm_flat = vm.reshape(B * T, P, D)
+        x_masked = (x * vm.unsqueeze(-1)).reshape(BT, P, D * M)
+        vm_flat = vm.reshape(BT, P, D)
         pod_feats = torch.cat([x_masked, vm_flat], dim=-1)
 
         h = self.pod_in(pod_feats)
@@ -126,15 +131,29 @@ class SpatialPodEncoder(nn.Module):
         pos = self.pod_emb(pod_ids) + self.coord_proj(self.centroids_norm.to(h.dtype))
         h = h + pos.unsqueeze(0)
 
-        active_pods = vm_flat.sum(dim=-1) > 0
-        key_pad = ~active_pods
+        # Additive attention mask: 0 for active pods, -1e4 for dead pods
+        active_pods = vm_flat.sum(dim=-1) > 0  # (BT, P)
+        attn_bias = (~active_pods).to(h.dtype).mul(-1e4).view(BT, 1, 1, P)
 
         h_norm = self.spatial_norm(h)
-        attn_out, _ = self.spatial_attn(h_norm, h_norm, h_norm, key_padding_mask=key_pad, need_weights=False)
-        h = h + attn_out
+        qkv = self.spatial_qkv(h_norm).view(BT, P, 3, H, Dh).permute(2, 0, 3, 1, 4)
+        attn_out = F.scaled_dot_product_attention(
+            qkv[0], qkv[1], qkv[2],
+            attn_mask=attn_bias,
+            dropout_p=self.dropout if self.training else 0.0,
+        )
+        attn_out = attn_out.transpose(1, 2).contiguous().view(BT, P, self.d_pod)
+        h = h + self.spatial_drop(self.spatial_out(attn_out))
 
-        q = self.spatial_queries.to(h.dtype).expand(B * T, -1, -1)
-        pooled, _ = self.pool_attn(q, h, h, key_padding_mask=key_pad, need_weights=False)
+        q_in = self.spatial_queries.to(h.dtype).expand(BT, -1, -1)
+        q_p = self.pool_q(q_in).view(BT, self.n_queries, H, Dh).transpose(1, 2)
+        kv_p = self.pool_kv(h).view(BT, P, 2, H, Dh).permute(2, 0, 3, 1, 4)
+        pooled = F.scaled_dot_product_attention(
+            q_p, kv_p[0], kv_p[1],
+            attn_mask=attn_bias,
+            dropout_p=self.dropout if self.training else 0.0,
+        )
+        pooled = self.pool_out(pooled.transpose(1, 2).contiguous().view(BT, self.n_queries, self.d_pod))
         pooled = pooled.reshape(B, T, -1)
         return self.out_proj(pooled)
 

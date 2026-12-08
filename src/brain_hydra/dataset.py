@@ -102,3 +102,75 @@ class MultiDepthAudioDataset(Dataset):
 
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         return self.clips[idx], self.masks[idx], self.labels[idx]
+
+
+class UnlabeledRunWindowDataset(Dataset):
+    """Loads full unlabeled 3.76 Hz runs for strict subject-isolated SSL pretraining."""
+
+    def __init__(
+        self,
+        cache_dir: Path,
+        meta_path: Path,
+        allowed_subjects: set[str],
+        signal_key: str = "ts_filt",
+        window_len: int = 128,
+        crops_per_run: int = 12,
+        deterministic: bool = False,
+    ) -> None:
+        super().__init__()
+        with open(meta_path) as f:
+            meta = json.load(f)
+
+        self.centroids = torch.tensor(meta["centroids"], dtype=torch.float32)
+        self.window_len = window_len
+        self.crops_per_run = crops_per_run
+        self.deterministic = deterministic
+
+        self.runs: list[tuple[torch.Tensor, torch.Tensor]] = []
+        self.det_windows: list[tuple[torch.Tensor, torch.Tensor]] = []
+
+        for run_info in meta["runs"]:
+            if run_info["participant_id"] not in allowed_subjects:
+                continue
+            npz = np.load(cache_dir / run_info["file"], allow_pickle=True)
+            ts = npz[signal_key].astype(np.float32)
+            counts = npz["pod_counts"]
+            valid_mask = (counts > 0).astype(np.float32)
+
+            run_std = np.ones((1, 35, 3, 6), dtype=np.float32)
+            active_pd = counts > 0
+            if np.any(active_pd):
+                sub_ts = ts[:, active_pd, :]
+                sub_std = np.std(sub_ts, axis=0)
+                sub_std = np.where(np.isfinite(sub_std) & (sub_std > 1e-6), sub_std, 1.0)
+                run_std[0, active_pd, :] = sub_std.astype(np.float32)
+            ts_norm = np.nan_to_num(ts / run_std, nan=0.0)
+            ts_norm = np.clip(ts_norm, -6.0, 6.0).astype(np.float32)
+
+            ts_t = torch.from_numpy(ts_norm)
+            vm_t = torch.from_numpy(valid_mask)
+            if deterministic:
+                t_run = ts_t.shape[0]
+                for start in range(0, max(1, t_run - window_len + 1), window_len):
+                    if start + window_len <= t_run:
+                        win = ts_t[start : start + window_len]
+                        win = (win - win.mean(dim=0, keepdim=True)) * vm_t[None, :, :, None]
+                        self.det_windows.append((win, vm_t))
+            else:
+                self.runs.append((ts_t, vm_t))
+
+    def __len__(self) -> int:
+        if self.deterministic:
+            return len(self.det_windows)
+        return len(self.runs) * self.crops_per_run
+
+    def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
+        if self.deterministic:
+            return self.det_windows[idx]
+        run_idx = idx // self.crops_per_run
+        ts_t, vm_t = self.runs[run_idx]
+        t_run = ts_t.shape[0]
+        start = int(torch.randint(0, max(1, t_run - self.window_len + 1), (1,)).item())
+        win = ts_t[start : start + self.window_len]
+        win = (win - win.mean(dim=0, keepdim=True)) * vm_t[None, :, :, None]
+        return win, vm_t
