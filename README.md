@@ -34,4 +34,26 @@ Extract pod-level HRF-lagged block features (both MBLL-derived `HbO`/`HbR` and r
 
 ## Results
 
-*Pending full feature extraction and baseline evaluation.*
+### Model 1: Leak-Free 5-Fold Subject-Grouped Logistic Regression (`ds006545`, 49 subjects × 2 sessions)
+
+**Binary `Story` vs. `Noise` (1,470 blocks: 784 `Story`, 686 `Noise`)**
+
+| Feature Set | OOF ROC-AUC | Fold AUC (Mean ± SD) | OOF Accuracy | Day 1 ↔ Day 2 `r` / `ICC(2,1)` |
+| :--- | :---: | :---: | :---: | :---: |
+| **DTOF Moments (all 6)** | **0.7152** | **0.7145 ± 0.0186** | **66.19%** | **0.599 / 0.602** |
+| DTOF Moments (all 6 + short-reg) | 0.7100 | 0.7147 ± 0.0076 | 65.65% | 0.379 / 0.380 |
+| Moment: `variance`-only (690+905) | 0.7091 | 0.7116 ± 0.0232 | 65.92% | 0.513 / 0.512 |
+| Moment: `mean`-only (690+905) | 0.6659 | 0.6675 ± 0.0195 | 63.88% | 0.564 / 0.541 |
+| Moment: `sum`-only (690+905) | 0.5932 | 0.5943 ± 0.0140 | 57.82% | 0.345 / 0.337 |
+| `HbO+HbR` (MBLL from `sum`) | 0.5903 | 0.5913 ± 0.0142 | 57.48% | 0.368 / 0.365 |
+| `HbO+HbR` (MBLL + short-reg) | 0.5535 | 0.5619 ± 0.0314 | 54.08% | -0.151 / -0.152 |
+
+**3-Class `Story` / `Noise` / `Silence` (2,940 blocks)**
+
+| Feature Set | OOF Accuracy | Fold Acc (Mean ± SD) | OOF Macro-F1 |
+| :--- | :---: | :---: | :---: |
+| **DTOF Moments (all 6 + short-reg)** | **53.10%** | **53.17% ± 2.62%** | **0.4611** |
+| DTOF Moments (all 6) | 52.96% | 53.08% ± 3.41% | 0.4531 |
+| `HbO+HbR` (MBLL) | 49.52% | 49.51% ± 1.09% | 0.3514 |
+
+Key takeaway: deeper late-photon DTOF moments (`sum` 0.5932 → `mean` 0.6659 → `variance` 0.7091 → all 6 `0.7152` ROC-AUC) dramatically outperform standard `sum`-derived `HbO+HbR` (`0.5903`) and raise cross-session Day 1 ↔ Day 2 reliability from `ICC = 0.365` to `0.602`.
